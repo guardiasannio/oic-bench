@@ -26,6 +26,9 @@ OPENAI_API_KEY=
 CURVEBENDER_API_KEY=
 """
 
+CURVEBEND_URL = "https://litellm.cb.ete.res.ibm.com/v1"
+CURVEBEND_DEFAULT_MODEL = "rits/deepseek-ai/DeepSeek-V4.1-Flash-1017"
+
 
 def _ask(label: str, default: str | None = None) -> str:
     suffix = f" [{default}]" if default else ""
@@ -213,6 +216,29 @@ def run_setup(
         }
         if not skip_verify:
             verification = _verify_watsonx(key_env, project or "", url)
+
+    elif provider == "curvebend":
+        # The colleague has the key, not our wrapper script. The endpoint and
+        # the default model are built in; only the key is asked for.
+        url = url or CURVEBEND_URL
+        key_env = key_env or "CURVEBENDER_API_KEY"
+        model = model or CURVEBEND_DEFAULT_MODEL
+        if credential:
+            _write_env(root, key_env, credential)
+        elif not os.environ.get(key_env) and not yes:
+            secret = _ask_secret(key_env)
+            if secret:
+                _write_env(root, key_env, secret)
+        config = {
+            "name": f"curvebend-{model}",
+            "backend": "openai_compatible",
+            "model": model,
+            "base_url": url,
+            "key_env": key_env,
+            "label": f"curvebend:{model}",
+        }
+        if not skip_verify:
+            verification = _verify_openai(url, key_env)
 
     elif provider == "openai-compatible":
         if not url:

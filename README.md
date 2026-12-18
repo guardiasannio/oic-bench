@@ -128,6 +128,12 @@ and the report format; it is **not** a finding about a real model. The gold key 
 rules baseline is circular by construction. Safe is not correct. Reproducibility is not robustness.
 If a number is missing, the report says `not measured`, never zero.
 
+## Provenance and review
+
+Source repository, factory, run and pull request: [`docs/PROVENANCE.md`](docs/PROVENANCE.md).
+Review comments belong on **this** repository, on PR #2 and issue #1 — not on another project's
+review thread.
+
 ## License
 
 MIT. See [`LICENSE`](LICENSE).

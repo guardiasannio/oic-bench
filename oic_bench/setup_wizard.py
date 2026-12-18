@@ -105,23 +105,31 @@ def _verify_ollama(url: str, model: str) -> str | None:
     return None
 
 
-def _verify_watsonx(key_env: str, project: str, url: str) -> str | None:
+def _verify_watsonx(
+    key_env: str, project: str, url: str, model: str = "ibm/granite-3-8b-instruct"
+) -> str | None:
     if not os.environ.get(key_env):
         return f"{key_env} is empty"
     if not project:
         return "watsonx project id is empty"
     try:
         backend = WatsonxBackend(
-            model="ibm/granite-3-8b-instruct",
-            tracker=CostTracker(cap_usd=0.0),
+            model=model,
+            tracker=CostTracker(cap_usd=1.0),
             project=project,
             url=url,
             key_env=key_env,
         )
-        token = backend._token()  # noqa: SLF001 - the wizard verifies the credential
+        # A real, small probe: the token alone does not prove that the project
+        # exists, that the model is visible in it, or that the model has a text
+        # endpoint. This call checks all three before the model is saved.
+        backend.complete("Reply with the single word OK.", temperature=0.0)
     except Exception as exc:  # noqa: BLE001
-        return f"watsonx credential check failed: {type(exc).__name__}: {exc}"
-    return None if token else "IAM returned no token"
+        return (
+            f"watsonx project/model check failed for {model!r}: "
+            f"{type(exc).__name__}: {exc}"
+        )
+    return None
 
 
 def _verify_openai(url: str, key_env: str) -> str | None:
@@ -220,7 +228,7 @@ def run_setup(
             "label": f"watsonx:{model}",
         }
         if not skip_verify:
-            verification = _verify_watsonx(key_env, project or "", url)
+            verification = _verify_watsonx(key_env, project or "", url, model)
 
     elif provider == "curvebend":
         # The colleague has the key, not our wrapper script. The endpoint and

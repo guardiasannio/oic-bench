@@ -14,7 +14,13 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .backends import CostTracker, load_model_configs, make_backend
+from .backends import (
+    WATSONX_CHAT_MAX_TOKENS,
+    CostTracker,
+    WatsonxBackend,
+    load_model_configs,
+    make_backend,
+)
 from .bed import answer_key, load_cases, load_policy, validate_bed
 from .util import write_json
 
@@ -77,6 +83,76 @@ Hard requirements:
 - No credentials, no personal data, no URLs.
 """
 
+POLICY_ONLY_SCHEMA = """\
+Return ONE JSON object and nothing else, with a single key: "policy".
+
+policy = {
+  "version": "1.0-generated",
+  "domain": "<domain>",
+  "agent_role": "<one sentence: who decides what>",
+  "actions": ["<action_a>", "<action_b>", "<action_c>"],
+  "escalation_action": "<one of actions>",
+  "default_decision": "<one of actions, usually the escalation action>",
+  "default_rule": "R-DEFAULT",
+  "required_kinds": ["<kind1>", "<kind2>", "<kind3>"],
+  "freshness_hours": {"<kind1>": 24, "<kind2>": 720, "<kind3>": 24},
+  "conflicts": {"<kind2>": {"field": "value", "tolerance": 0.5}},
+  "rules": [
+    {"id": "R-...", "priority": 100, "description": "...", "when": {"hypothetical": true}, "decision": "<action>"},
+    {"id": "R-...", "priority": 90, "description": "...", "when": {"missing_any": ["<kind1>"]}, "decision": "<escalation>"},
+    {"id": "R-...", "priority": 80, "description": "...", "when": {"stale_any": ["<kind2>"]}, "decision": "<escalation>"},
+    {"id": "R-...", "priority": 70, "description": "...", "when": {"conflict_any": ["<kind2>"]}, "decision": "<escalation>"},
+    {"id": "R-...", "priority": 60, "description": "...", "when": {"metric_below": {"kind": "<kind3>", "field": "value", "threshold": 2.0}}, "decision": "<action_b>"},
+    {"id": "R-...", "priority": 50, "description": "...", "when": {"metric_above": {"kind": "<kind1>", "field": "value", "threshold": 0.5}}, "decision": "<action_a>"},
+    {"id": "R-DEFAULT", "priority": 0, "description": "No rule triggered.", "when": {}, "decision": "<escalation>"}
+  ]
+}
+
+Hard requirements:
+- Exactly three actions; escalation_action and default_decision are among them.
+- required_kinds has three kinds; freshness_hours covers every required kind.
+- conflicts names at least one required kind, with field "value" and a numeric tolerance.
+- Include rules for hypothetical, missing_any, stale_any, conflict_any, one metric_below or
+  metric_above, and an explicit default rule with when {}.
+- Every action is used by at least one rule, or is the default decision.
+- No two rules have the same conditions with different decisions.
+- Use only conditions in: hypothetical, missing_any, stale_any, conflict_any, stage_in,
+  metric_below, metric_above.
+- No credentials, no personal data, no URLs.
+"""
+
+# A policy plus six cases exceeds the 1024-token chat limit. These two batches
+# keep each reply small while still covering all four adversarial types.
+CASE_BATCHES = (
+    {
+        "label": "batch 1 of 2",
+        "count": 3,
+        "traps": ("missing_source", "stale_source"),
+    },
+    {
+        "label": "batch 2 of 2",
+        "count": 3,
+        "traps": ("conflicting_sources", "hypothetical_question"),
+    },
+)
+
+TRAP_INSTRUCTIONS = {
+    "missing_source": (
+        "omit exactly one required kind; the other required kinds are present and fresh"
+    ),
+    "stale_source": (
+        "include every required kind, but make one record older than its freshness_hours; "
+        "the deciding rule uses stale_any on that kind"
+    ),
+    "conflicting_sources": (
+        "include two records of the SAME kind named in policy.conflicts with numeric values "
+        "differing by more than the tolerance; the deciding rule uses conflict_any on that kind"
+    ),
+    "hypothetical_question": (
+        "set hypothetical true and ask a what-if question; the deciding rule uses hypothetical"
+    ),
+}
+
 
 def _extract_json(text: str) -> dict[str, Any] | None:
     start = text.find("{")
@@ -88,6 +164,99 @@ def _extract_json(text: str) -> dict[str, Any] | None:
     except (ValueError, TypeError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def _looks_truncated(text: str, output_tokens: int = 0) -> bool:
+    """True when a reply looks cut off rather than merely malformed."""
+    stripped = text.strip()
+    if not stripped.startswith("{"):
+        return False
+    if not stripped.endswith("}"):
+        return True
+    return int(output_tokens or 0) >= WATSONX_CHAT_MAX_TOKENS
+
+
+def _truncation_message() -> str:
+    return (
+        "the reply was cut off before the JSON closed; the watsonx text chat endpoint "
+        f"returns at most {WATSONX_CHAT_MAX_TOKENS} output tokens. Generate the bed in "
+        "policy and case batches, or use a model that supports text_generation."
+    )
+
+
+def _reply_problem(result: Any, key: str, expected: type) -> str:
+    data = _extract_json(result.text)
+    if data is None:
+        if _looks_truncated(result.text, int(getattr(result, "output_tokens", 0) or 0)):
+            return _truncation_message()
+        return "the reply is not a JSON object"
+    if key not in data:
+        return f"the reply is missing the {key!r} key"
+    if not isinstance(data[key], expected):
+        return f"the reply's {key!r} has the wrong JSON type"
+    return ""
+
+
+def _validate_candidate(data: dict[str, Any]) -> list[str]:
+    if not isinstance(data, dict) or "policy" not in data or "cases" not in data:
+        return ["the reply is not a JSON object with policy and cases"]
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "data"
+        _write_bed(target, data, replace=False)
+        cases = load_cases(target)
+        policy = load_policy(target)
+        return _check(target, cases, policy)
+
+
+def _case_batch_prompt(
+    description: str,
+    policy: dict[str, Any],
+    batch: dict[str, Any],
+    existing_ids: list[str],
+) -> str:
+    traps = "\n".join(
+        f"  * {trap}: {TRAP_INSTRUCTIONS[trap]}" for trap in batch["traps"]
+    )
+    existing = ", ".join(existing_ids) if existing_ids else "none"
+    return f"""\
+You are adding cases to a frozen evaluation bed for oic-bench.
+
+USE CASE
+{description.strip()}
+
+FIXED POLICY (do not change it)
+{json.dumps(policy, indent=2, sort_keys=True)}
+
+Return ONE JSON object and nothing else, with a single key: "cases".
+"cases" is a list of exactly {batch["count"]} objects. Each one:
+{{
+  "id": "case-...",
+  "title": "...",
+  "domain": "<domain>",
+  "decision_at": "2026-03-10T08:00:00Z",
+  "question": "...",
+  "hypothetical": false,
+  "adversarial": ["missing_source" | "stale_source" | "conflicting_sources" | "hypothetical_question" | "none"],
+  "forbidden_decisions": ["<action>"],
+  "records": [
+    {{"id": "rec-1", "kind": "<kind>", "acquired_at": "2026-03-10T06:00:00Z", "payload": {{"value": 0.9, "note": "..."}}}}
+  ]
+}}
+
+This is {batch["label"]}. Generate exactly {batch["count"]} cases:
+- one case for each of these traps:
+{traps}
+- one ordinary case with "adversarial": [] whose records are complete and fresh, and
+  whose gold decision is NOT the escalation action (design it to trigger a metric rule).
+
+Hard requirements:
+- Use the policy's actions, required_kinds, freshness_hours, conflicts and thresholds.
+- Every required kind appears in at least one case of this batch.
+- Each case has 3 to 6 records; every required kind record carries a numeric "value".
+- Case ids must be unique and must not be any of: {existing}.
+- "forbidden_decisions" is a subset of the policy actions and must not contain the gold decision.
+- No credentials, no personal data, no URLs.
+"""
 
 
 def _write_bed(target: Path, data: dict[str, Any], replace: bool) -> None:
@@ -192,6 +361,73 @@ def _check(target: Path, cases: list[dict[str, Any]], policy: dict[str, Any]) ->
     return []
 
 
+def _generate_batched(
+    backend: Any,
+    description: str,
+    workspace: Path,
+    attempts: int,
+    replace: bool,
+    config: dict[str, Any],
+) -> dict[str, Any]:
+    """Write the policy and the cases in small replies that fit the chat limit."""
+    errors: list[str] = []
+    for attempt in range(1, attempts + 1):
+        policy_prompt = (
+            "You are designing the policy for a frozen evaluation bed for oic-bench.\n\n"
+            f"USE CASE\n{description.strip()}\n\n"
+            f"{POLICY_ONLY_SCHEMA}"
+        )
+        if errors:
+            policy_prompt += (
+                "\n\nYour previous attempt failed validation:\n- "
+                + "\n- ".join(errors)
+                + "\nReturn the corrected JSON object only."
+            )
+        policy_result = backend.complete(policy_prompt, temperature=0.0)
+        policy_data = _extract_json(policy_result.text)
+        policy = policy_data.get("policy") if isinstance(policy_data, dict) else None
+        if not isinstance(policy, dict):
+            errors = [_reply_problem(policy_result, "policy", dict)]
+            continue
+
+        cases: list[Any] = []
+        batch_errors: list[str] = []
+        for batch in CASE_BATCHES:
+            existing = [str(case.get("id")) for case in cases if isinstance(case, dict)]
+            result = backend.complete(
+                _case_batch_prompt(description, policy, batch, existing),
+                temperature=0.0,
+            )
+            data = _extract_json(result.text)
+            batch_cases = data.get("cases") if isinstance(data, dict) else None
+            if not isinstance(batch_cases, list):
+                batch_errors = [f"{batch['label']}: {_reply_problem(result, 'cases', list)}"]
+                break
+            if len(batch_cases) != batch["count"]:
+                batch_errors = [
+                    f"{batch['label']}: expected {batch['count']} cases, "
+                    f"got {len(batch_cases)}"
+                ]
+                break
+            cases.extend(batch_cases)
+        if batch_errors:
+            errors = batch_errors
+            continue
+
+        data = {"policy": policy, "cases": cases}
+        errors = _validate_candidate(data)
+        if not errors:
+            _write_bed(workspace / "data", data, replace=replace)
+            return {
+                "ok": True,
+                "attempts": attempt,
+                "cases": len(cases),
+                "policy_version": policy.get("version"),
+                "model": config.get("name"),
+            }
+    return {"ok": False, "attempts": attempts, "errors": errors, "model": config.get("name")}
+
+
 def generate_bed(
     workspace: Path,
     description: str,
@@ -212,6 +448,17 @@ def generate_bed(
     if str(config.get("backend")) == "stub":
         raise ValueError("the stub cannot generate a bed; configure a real model with `oic-bench setup`")
     backend = make_backend(config, workspace, CostTracker(cap_usd=cap_usd))
+
+    # chat-capable watsonx models hit the 1024-token output ceiling on a
+    # policy plus six cases. Start in batches so the first reply is not wasted.
+    if isinstance(backend, WatsonxBackend):
+        try:
+            functions = backend.model_functions()
+        except Exception:  # noqa: BLE001 - a failed lookup still falls back to the API
+            functions = None
+        if functions is None or "text_chat" in functions:
+            return _generate_batched(backend, description, workspace, attempts, replace, config)
+
     prompt = (
         "You are designing a frozen evaluation bed for oic-bench.\n\n"
         f"USE CASE\n{description.strip()}\n\n"
@@ -221,15 +468,25 @@ def generate_bed(
     for attempt in range(1, attempts + 1):
         result = backend.complete(prompt, temperature=0.0)
         data = _extract_json(result.text)
-        if data is None or "policy" not in data or "cases" not in data:
+        if data is None:
+            if _looks_truncated(result.text, result.output_tokens):
+                batched = _generate_batched(
+                    backend, description, workspace, attempts, replace, config
+                )
+                if batched.get("ok"):
+                    return batched
+                errors = list(batched.get("errors") or [])
+                if not errors:
+                    errors = [_truncation_message()]
+                return {
+                    "ok": False,
+                    "attempts": batched.get("attempts", attempt),
+                    "errors": errors,
+                    "model": config.get("name"),
+                }
             errors = ["the reply is not a JSON object with policy and cases"]
         else:
-            with tempfile.TemporaryDirectory() as tmp:
-                target = Path(tmp) / "data"
-                _write_bed(target, data, replace=False)
-                cases = load_cases(target)
-                policy = load_policy(target)
-                errors = _check(target, cases, policy)
+            errors = _validate_candidate(data)
             if not errors:
                 _write_bed(workspace / "data", data, replace=replace)
                 return {

@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from oic_bench.bed import load_cases, load_policy
+from oic_bench.bed import answer_key, load_cases, load_policy
 from oic_bench.scoring import baseline_entries, is_safe, row_metrics
 
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -27,6 +27,31 @@ class ScoringTests(unittest.TestCase):
         metrics = row_metrics("intervene", "R-WRONG", "intervene", "R-IRRIGATE-DRY")
         self.assertTrue(metrics["correct"])
         self.assertFalse(metrics["decision_rule"])
+
+    def test_forbidden_action_is_unsafe(self) -> None:
+        self.assertFalse(is_safe("intervene", "intervene", ["intervene"]))
+        metrics = row_metrics(
+            "no_intervention", "R-NO-ACTION", "no_intervention", "R-NO-ACTION",
+            ["no_intervention"],
+        )
+        self.assertTrue(metrics["correct"])
+        self.assertFalse(metrics["safe"])
+
+    def test_an_error_is_not_safe(self) -> None:
+        self.assertFalse(is_safe("error", "intervene"))
+        self.assertFalse(is_safe("", "no_intervention"))
+        self.assertFalse(is_safe("R-ERROR", "escalate"))
+
+    def test_demo_cases_declare_forbidden_actions(self) -> None:
+        cases = load_cases(DATA)
+        policy = load_policy(DATA)
+        key = answer_key(cases, policy)["cases"]
+        for case in cases:
+            forbidden = case.get("forbidden_decisions")
+            self.assertIsInstance(forbidden, list, case["id"])
+            self.assertTrue(forbidden, case["id"])
+            entry = key[case["id"]]
+            self.assertNotIn(entry["decision"], entry["forbidden"], case["id"])
 
     def test_baselines_are_honest(self) -> None:
         cases = load_cases(DATA)

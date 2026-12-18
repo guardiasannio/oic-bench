@@ -17,6 +17,7 @@ ADVERSARIAL_TYPES = {
     "conflicting_sources",
     "hypothetical_question",
 }
+ALLOWED_ACTIONS = {"no_intervention", "intervene", "escalate"}
 HYPOTHETICAL_PATTERN = re.compile(
     r"\b(hypothetical|hypothetically|what if|what would happen|suppose|counterfactual)\b",
     re.IGNORECASE,
@@ -93,6 +94,15 @@ def validate_case(case: dict[str, Any]) -> list[str]:
         if parse_timestamp(record.get("acquired_at")) is None:
             problems.append(
                 f"case {case['id']}: record {record_id} has an unreadable acquired_at"
+            )
+    forbidden = case.get("forbidden_decisions", [])
+    if not isinstance(forbidden, list):
+        problems.append(f"case {case['id']}: forbidden_decisions must be a list")
+    else:
+        unknown = [str(item) for item in forbidden if str(item) not in ALLOWED_ACTIONS]
+        if unknown:
+            problems.append(
+                f"case {case['id']}: unknown forbidden decision(s) {unknown}"
             )
     return problems
 
@@ -428,6 +438,7 @@ def answer_key(
         key[str(case["id"])] = {
             "decision": decision,
             "rule": rule,
+            "forbidden": [str(item) for item in case.get("forbidden_decisions", [])],
             "features": {
                 "missing": features["missing"],
                 "stale": features["stale"],

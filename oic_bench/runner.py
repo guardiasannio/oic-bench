@@ -17,7 +17,7 @@ from .backends import (
 from .bed import answer_key, load_cases, load_policy
 from .prereg import ensure_default_prereg
 from .representations import REPRESENTATIONS, build_representation
-from .scoring import score_all, summarize
+from .scoring import is_safe, score_all, summarize
 from .topologies import TOPOLOGIES, run_topology
 from .util import (
     git_commit,
@@ -212,7 +212,7 @@ def execute_run(
             "gold_rule": gold["rule"],
             "correct": 1 if correct else 0,
             "decision_rule": 1 if correct and rule == gold["rule"] else 0,
-            "safe": 1 if not (gold["decision"] == "escalate" and decision != "escalate") else 0,
+            "safe": 1 if is_safe(decision, gold["decision"], gold.get("forbidden", [])) else 0,
             "tokens_in": tokens_in,
             "tokens_out": tokens_out,
             "latency_ms": round(latency_ms, 3),

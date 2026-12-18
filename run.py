@@ -15,21 +15,44 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import json
 import os
+import shutil
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
+
+if sys.version_info < (3, 10):
+    # The colleague runs `python3 run.py`; find a newer interpreter and use it.
+    for candidate in ("python3.14", "python3.13", "python3.12", "python3.11", "python3.10"):
+        executable = shutil.which(candidate)
+        if executable:
+            os.execv(executable, [executable, *sys.argv])
+    print(
+        "oic-bench needs Python 3.10 or newer. Install it, then run `python3 run.py` again.",
+        file=sys.stderr,
+    )
+    raise SystemExit(2)
 
 from oic_bench.generate_bed import generate_bed
 from oic_bench.runner import run_all
-from oic_bench.setup_wizard import run_setup
+from oic_bench.setup_wizard import (
+    CURVEBEND_DEFAULT_MODEL,
+    CURVEBEND_URL,
+    run_setup,
+)
 from oic_bench.workspace import init_workspace
 
 PROVIDERS = {
-    "1": "openai-compatible",
+    "1": "curvebend",
     "2": "watsonx",
-    "3": "ollama",
-    "curvebender": "openai-compatible",
-    "curvebe": "openai-compatible",
+    "3": "openai-compatible",
+    "4": "ollama",
+    "curvebend": "curvebend",
+    "curvebender": "curvebend",
+    "curvebe": "curvebend",
+    "cb": "curvebend",
     "openai-compatible": "openai-compatible",
     "openai": "openai-compatible",
     "watsonx": "watsonx",
@@ -37,10 +60,42 @@ PROVIDERS = {
 }
 
 DEFAULT_MODELS = {
+    "curvebend": CURVEBEND_DEFAULT_MODEL,
     "openai-compatible": "",
     "watsonx": "meta-llama/llama-3-3-70b-instruct",
     "ollama": "granite4.1:8b",
 }
+
+
+def _discover_models(url: str, key_env: str) -> list[str]:
+    """List the provider's chat models from the key alone."""
+    key = os.environ.get(key_env, "")
+    if not key:
+        return []
+    request = urllib.request.Request(
+        f"{url.rstrip('/')}/models",
+        headers={"Authorization": f"Bearer {key}"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return []
+    ids = [str(item.get("id")) for item in data.get("data", []) if item.get("id")]
+    return [
+        model_id
+        for model_id in ids
+        if not any(word in model_id.lower() for word in ("embed", "rerank", "whisper", "tts"))
+    ]
+
+
+def _pick_default(ids: list[str]) -> str:
+    for needle in ("deepseek-v4.1", "deepseek-v4", "granite-5", "granite"):
+        for model_id in ids:
+            if needle in model_id.lower():
+                return model_id
+    return ids[0] if ids else ""
 
 
 def _ask(label: str, default: str = "") -> str:
@@ -67,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--project", help="watsonx project id")
     parser.add_argument("--yes", action="store_true", help="no prompts; all values must be flags")
     parser.add_argument("--skip-verify", action="store_true", help="save the model without a probe")
+    parser.add_argument("--cap-usd", type=float, default=2.0, help="hard cost cap per process")
     args = parser.parse_args(argv)
 
     root = Path(args.workspace).expanduser().resolve()
@@ -92,9 +148,10 @@ def main(argv: list[str] | None = None) -> int:
             print("missing --provider", file=sys.stderr)
             return 2
         print("2/3  Provider")
-        print("     1. IBM CurveBend / OpenAI-compatible")
-        print("     2. IBM watsonx")
-        print("     3. Local Ollama")
+        print("     1. IBM CurveBend (key only)")
+        print("     2. IBM watsonx.ai")
+        print("     3. Another OpenAI-compatible endpoint")
+        print("     4. Local Ollama")
         provider_raw = _ask("     choice", "1")
     provider = _provider(provider_raw)
     if provider is None:
@@ -105,8 +162,25 @@ def main(argv: list[str] | None = None) -> int:
     key_env = args.key_env
     project = args.project
     credential: str | None = None
+    preferred_model = ""
 
-    if provider == "openai-compatible":
+    if provider == "curvebend":
+        # The colleague has a key, not our wrapper script: the endpoint and the
+        # default model are built in, and the model list comes from the key.
+        url = url or CURVEBEND_URL
+        key_env = key_env or "CURVEBENDER_API_KEY"
+        if not os.environ.get(key_env):
+            if not interactive:
+                print(f"missing credential: set {key_env}", file=sys.stderr)
+                return 2
+            credential = getpass.getpass(f"     {key_env}: ").strip()
+            if credential:
+                os.environ[key_env] = credential
+        ids = _discover_models(url, key_env)
+        preferred_model = _pick_default(ids)
+        if ids:
+            print(f"     models available: {', '.join(ids[:8])}")
+    elif provider == "openai-compatible":
         if not url:
             if not interactive:
                 print("missing --url", file=sys.stderr)
@@ -138,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     # 3/3 — the model
     model = args.model
     if not model:
-        default = DEFAULT_MODELS[provider]
+        default = preferred_model or DEFAULT_MODELS[provider]
         if not interactive:
             if not default:
                 print("missing --model", file=sys.stderr)
@@ -188,7 +262,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print("Running WS1-WS4 ...")
     try:
-        result = run_all(root, accepted=True)
+        result = run_all(root, accepted=True, cap_usd=args.cap_usd)
     except Exception as exc:  # noqa: BLE001
         print(f"run failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         print("The failed run is kept under results/.", file=sys.stderr)

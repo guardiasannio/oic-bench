@@ -169,7 +169,7 @@ def _list_watsonx_models(url: str, key_env: str, project: str) -> list[str]:
     return [
         model_id
         for model_id in ids
-        if not any(word in model_id.lower() for word in ("embedding", "rerank", "ttm", "-base"))
+        if not any(word in model_id.lower() for word in ("embedding", "rerank", "rtrvr", "slate", "e5", "ttm", "-base", "gptq"))
     ]
 
 

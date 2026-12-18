@@ -123,10 +123,12 @@ small local model may need several attempts; use a strong model for a first draf
 - **Double answer key** — a deterministic rules engine writes gold; a second blind engine sees only
   the policy. Agreement is reported and the key stays `PROVISIONAL` until an expert signs it.
 - **Nine topologies** — `single_call`, `react`, `plan_execute`, `supervisor`, `verifier`,
-  `fixed_pipeline`, `reflexion`, `tree_of_thoughts`, `state_machine`. Three different
-  tree-of-thoughts branch lenses, scored and pruned; a guarded state-machine graph; a ReAct
-  loop that runs an action -> observation -> decision cycle. A verifier's unparseable verdict
-  is fail-open, consistently.
+  `fixed_pipeline`, `reflexion`, `tree_of_thoughts`, `state_machine`. ReAct starts from a
+  no-payload catalog and searches the permitted view; plan-execute runs typed steps; the
+  supervisor uses role-scoped views; ToT is a two-level beam with scoring and pruning; the
+  state machine uses an explicit transition table. The fidelity matrix in
+  [`WORKSTREAMS.md`](WORKSTREAMS.md) says what each one is and is not. A verifier's
+  unparseable verdict is fail-open, consistently.
 - **Honest baselines** — `always_no_intervention`, `always_escalate`, `always_intervene`, and the
   deterministic rules engine declared as a **circular design premise**.
 - **Artifacts** — CSV per case, `raw.jsonl` with per-step prompt/output hashes and notes, and

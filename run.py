@@ -215,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--yes", action="store_true", help="no prompts; all values must be flags")
     parser.add_argument("--skip-verify", action="store_true", help="save the model without a probe")
     parser.add_argument("--cap-usd", type=float, default=2.0, help="hard cost cap per process")
+    parser.add_argument("--cases", type=int, default=6, help="number of cases in a generated bed (default 6)")
     parser.add_argument(
         "--watsonx-test-model",
         action="append",
@@ -444,6 +445,7 @@ def main(argv: list[str] | None = None) -> int:
             description,
             model_name=setup["config"]["name"],
             replace=True,
+            case_count=args.cases,
         )
         if not generated.get("ok"):
             print("The model could not produce a valid bed:", file=sys.stderr)

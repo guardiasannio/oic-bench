@@ -57,7 +57,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     setup.add_argument("--description", help="use case in one paragraph")
     setup.add_argument(
-        "--provider", choices=["ollama", "watsonx", "openai-compatible", "skip"]
+        "--provider",
+        choices=["curvebend", "ollama", "watsonx", "openai-compatible", "skip"],
     )
     setup.add_argument("--model")
     setup.add_argument("--url")

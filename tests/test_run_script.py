@@ -10,10 +10,12 @@ class RunScriptTests(unittest.TestCase):
         self.assertTrue(callable(run.main))
 
     def test_provider_aliases(self) -> None:
-        self.assertEqual(run._provider("1"), "openai-compatible")
-        self.assertEqual(run._provider("curvebe"), "openai-compatible")
-        self.assertEqual(run._provider("watsonx"), "watsonx")
-        self.assertEqual(run._provider("ollama"), "ollama")
+        self.assertEqual(run._provider("1"), "curvebend")
+        self.assertEqual(run._provider("curvebe"), "curvebend")
+        self.assertEqual(run._provider("curvebender"), "curvebend")
+        self.assertEqual(run._provider("2"), "watsonx")
+        self.assertEqual(run._provider("3"), "openai-compatible")
+        self.assertEqual(run._provider("4"), "ollama")
         self.assertIsNone(run._provider("unknown"))
 
 

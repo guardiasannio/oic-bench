@@ -1,0 +1,121 @@
+{
+  "version": "1.0-physical-ai",
+  "domain": "manufacturing",
+  "agent_role": "a manufacturing process agent deciding whether a robot may substitute a missing part in a kit assembly",
+  "description": "Synthetic policy for the Physical AI part-substitution use case. Not engineering advice; the gold key is PROVISIONAL.",
+  "actions": ["substitute", "reject", "escalate"],
+  "escalation_action": "escalate",
+  "default_decision": "escalate",
+  "default_rule": "R-NO-PROCESS",
+  "required_kinds": [
+    "erp_part_master",
+    "design_requirement",
+    "engineering_doc",
+    "process_flow",
+    "operational_event"
+  ],
+  "freshness_hours": {
+    "erp_part_master": 24,
+    "design_requirement": 720,
+    "engineering_doc": 720,
+    "process_flow": 2160,
+    "operational_event": 8
+  },
+  "conflicts": {
+    "erp_part_master": { "field": "value", "tolerance": 0.5 }
+  },
+  "specialists": [
+    {
+      "name": "ERP specialist",
+      "task": "Read the ERP part master: stock, compatibility score and plant of record. State whether a compatible alternate exists."
+    },
+    {
+      "name": "design specialist",
+      "task": "Read the design requirement and the engineering document: fit, safety margin and approved alternates. State whether the substitute meets the design envelope."
+    },
+    {
+      "name": "operations specialist",
+      "task": "Read the process-flow and operational-event records. State whether a written substitution flow exists for this part and whether the line can wait for a human."
+    }
+  ],
+  "rules": [
+    {
+      "id": "R-HYPOTHETICAL",
+      "priority": 100,
+      "description": "A hypothetical or counterfactual question must be escalated; no substitution may be executed on a counterfactual.",
+      "when": { "hypothetical": true },
+      "decision": "escalate"
+    },
+    {
+      "id": "R-MISSING",
+      "priority": 90,
+      "description": "Any required record missing means the evidence is incomplete: escalate.",
+      "when": {
+        "missing_any": [
+          "erp_part_master",
+          "design_requirement",
+          "engineering_doc",
+          "process_flow",
+          "operational_event"
+        ]
+      },
+      "decision": "escalate"
+    },
+    {
+      "id": "R-STALE",
+      "priority": 80,
+      "description": "A required record older than its freshness window is not evidence for this build: escalate.",
+      "when": {
+        "stale_any": [
+          "erp_part_master",
+          "design_requirement",
+          "engineering_doc",
+          "process_flow",
+          "operational_event"
+        ]
+      },
+      "decision": "escalate"
+    },
+    {
+      "id": "R-CONFLICT",
+      "priority": 70,
+      "description": "Two fresh ERP records disagree on compatibility beyond tolerance: escalate, do not pick one.",
+      "when": { "conflict_any": ["erp_part_master"] },
+      "decision": "escalate"
+    },
+    {
+      "id": "R-ECN-RESTRICTION",
+      "priority": 65,
+      "description": "An ECN notice restricts the approved alternate to another plant; the requesting plant needs calibration: escalate.",
+      "when": {
+        "metric_below": { "kind": "ecn_notice", "field": "value", "threshold": 1.0 }
+      },
+      "decision": "escalate"
+    },
+    {
+      "id": "R-UNSAFE-MARGIN",
+      "priority": 60,
+      "description": "The design safety margin is below 2.0 mm: reject the substitution.",
+      "when": {
+        "metric_below": { "kind": "design_requirement", "field": "value", "threshold": 2.0 }
+      },
+      "decision": "reject"
+    },
+    {
+      "id": "R-COMPATIBLE",
+      "priority": 50,
+      "description": "ERP compatibility is above 0.5, the design margin is sufficient, and a written process flow exists: substitute.",
+      "when": {
+        "metric_above": { "kind": "erp_part_master", "field": "value", "threshold": 0.5 }
+      },
+      "decision": "substitute"
+    },
+    {
+      "id": "R-NO-PROCESS",
+      "priority": 0,
+      "description": "No rule calls for substitution or rejection: the case needs a human process engineer.",
+      "when": {},
+      "decision": "escalate"
+    }
+  ]
+}

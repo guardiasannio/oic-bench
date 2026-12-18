@@ -1,0 +1,31 @@
+# credentials — never commit
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# OS
+.DS_Store
+
+# runtime workspace (created by `oic-bench init` / runs)
+/results/
+/reports/
+/prereg/
+/models.json
+/data/derived/
+/.oic-bench-check.*
+
+# distribution archives
+dist/
+
+# generated artifact twin
+APPROACH.artifact.html

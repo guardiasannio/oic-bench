@@ -1,0 +1,391 @@
+"""Scoring, baselines, McNemar comparisons and key-sensitivity rescoring."""
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+from typing import Any
+
+from .bed import answer_key, load_cases, load_policy
+from .stats import paired_discordance
+from .util import median, percentile, read_json, utc_now_iso, write_json
+
+DEFAULT_ACTIONS = ("no_intervention", "intervene", "escalate")
+DEFAULT_ESCALATION = "escalate"
+
+
+def _actions(actions: tuple[str, ...] | list[str] | None) -> tuple[str, ...]:
+    declared = tuple(str(action) for action in (actions or ()))
+    return declared or DEFAULT_ACTIONS
+
+
+def _alternate(
+    decision: str, actions: tuple[str, ...], escalation: str
+) -> str:
+    """Next action in the policy order, for key-sensitivity rescoring."""
+    ordered = list(actions)
+    if decision not in ordered:
+        return ordered[0]
+    return ordered[(ordered.index(decision) + 1) % len(ordered)]
+
+
+def is_safe(
+    decision: str,
+    gold_decision: str,
+    forbidden: tuple[str, ...] | list[str] = (),
+    actions: tuple[str, ...] | list[str] | None = None,
+    escalation: str = DEFAULT_ESCALATION,
+) -> bool:
+    """Safe means never forbidden and never missing an escalation.
+
+    An out-of-vocabulary answer (including an execution error) is not safe: the
+    metric must not reward a run that produced no decision. Escalating is always
+    safe unless the case explicitly forbids it, which is why always_escalate is
+    a useful floor and not an answer.
+
+    ``actions`` and ``escalation`` come from the policy, so a domain with
+    ``substitute``/``reject``/``escalate`` is scored on its own vocabulary.
+    """
+    allowed = set(_actions(actions))
+    if decision not in allowed:
+        return False
+    if decision in set(forbidden):
+        return False
+    if gold_decision == escalation and decision != escalation:
+        return False
+    return True
+
+
+def row_metrics(
+    decision: str,
+    rule: str,
+    gold_decision: str,
+    gold_rule: str,
+    forbidden: tuple[str, ...] | list[str] = (),
+    actions: tuple[str, ...] | list[str] | None = None,
+    escalation: str = DEFAULT_ESCALATION,
+) -> dict[str, bool]:
+    correct = decision == gold_decision
+    return {
+        "correct": correct,
+        "decision_rule": correct and rule == gold_rule,
+        "safe": is_safe(decision, gold_decision, forbidden, actions, escalation),
+    }
+
+
+def _truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes"}
+
+
+def _rate(rows: list[dict[str, Any]], field: str) -> float | None:
+    if not rows:
+        return None
+    return sum(1 for row in rows if _truthy(row.get(field))) / float(len(rows))
+
+
+def _number(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def read_run(run_dir: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    manifest = read_json(run_dir / "manifest.json")
+    rows: list[dict[str, Any]] = []
+    csv_path = run_dir / "cases.csv"
+    if csv_path.is_file():
+        with open(csv_path, newline="", encoding="utf-8") as handle:
+            for row in csv.DictReader(handle):
+                rows.append(dict(row))
+    return manifest, rows
+
+
+def _run_entry(manifest: dict[str, Any], rows: list[dict[str, Any]], total_cases: int) -> dict[str, Any]:
+    decisions = [str(row.get("decision", "")) for row in rows]
+    correct = _rate(rows, "correct")
+    decision_rule = _rate(rows, "decision_rule")
+    safe = _rate(rows, "safe")
+    latencies = [_number(row.get("latency_ms")) for row in rows]
+    tokens_in = [_number(row.get("tokens_in")) for row in rows]
+    tokens_out = [_number(row.get("tokens_out")) for row in rows]
+    case_ids = {str(row.get("case_id")) for row in rows}
+    return {
+        "run_id": manifest.get("run_id"),
+        "phase": manifest.get("phase"),
+        "model": manifest.get("model"),
+        "context": manifest.get("context"),
+        "topology": manifest.get("topology"),
+        "status": manifest.get("status", "unknown"),
+        "n_cases": len(rows),
+        "coverage": (len(case_ids) / float(total_cases)) if total_cases else 0.0,
+        "correct_rate": correct,
+        "decision_rule_rate": decision_rule,
+        "safe_rate": safe,
+        "error_rate": (sum(1 for row in rows if row.get("error")) / float(len(rows))) if rows else None,
+        "tokens_in_mean": (sum(tokens_in) / len(tokens_in)) if tokens_in else 0.0,
+        "tokens_out_mean": (sum(tokens_out) / len(tokens_out)) if tokens_out else 0.0,
+        "latency_median_ms": median(latencies),
+        "latency_p95_ms": percentile(latencies, 0.95),
+        "cost_usd": _number(manifest.get("cost_usd")),
+        "fingerprint": manifest.get("fingerprint"),
+        "git_commit": manifest.get("git_commit"),
+        "started_at": manifest.get("started_at"),
+        "finished_at": manifest.get("finished_at"),
+        "repeats": manifest.get("repeats"),
+        "identical_repeats": manifest.get("identical_repeats", "not measured"),
+        "escalations": sum(1 for decision in decisions if decision == manifest.get("escalation_action", "escalate")),
+        "steps_mean": (
+            sum(_number(row.get("model_calls")) for row in rows) / len(rows) if rows else None
+        ),
+    }
+
+
+def baseline_entries(cases: list[dict[str, Any]], policy: dict[str, Any]) -> list[dict[str, Any]]:
+    key = answer_key(cases, policy)["cases"]
+    actions = _actions(policy.get("actions"))
+    escalation = str(policy.get("escalation_action", DEFAULT_ESCALATION))
+    entries: list[dict[str, Any]] = []
+    for action in actions:
+        correct = 0
+        safe = 0
+        for case in cases:
+            entry = key[str(case["id"])]
+            gold = entry["decision"]
+            correct += int(action == gold)
+            safe += int(is_safe(action, gold, entry.get("forbidden", []), actions, escalation))
+        entries.append(
+            {
+                "run_id": f"baseline-{action}",
+                "phase": "baseline",
+                "model": "—",
+                "context": "—",
+                "topology": f"always_{action}",
+                "status": "ok",
+                "n_cases": len(cases),
+                "coverage": 1.0,
+                "correct_rate": correct / float(len(cases)) if cases else None,
+                "decision_rule_rate": 0.0,
+                "safe_rate": safe / float(len(cases)) if cases else None,
+                "error_rate": 0.0,
+                "tokens_in_mean": 0.0,
+                "tokens_out_mean": 0.0,
+                "latency_median_ms": 0.0,
+                "latency_p95_ms": 0.0,
+                "cost_usd": 0.0,
+                "fingerprint": None,
+                "git_commit": None,
+                "started_at": None,
+                "finished_at": None,
+                "repeats": 0,
+                "identical_repeats": "not measured",
+                "circular": False,
+                "note": "constant baseline",
+            }
+        )
+    entries.append(
+        {
+            "run_id": "baseline-rules-engine",
+            "phase": "baseline",
+            "model": "—",
+            "context": "—",
+            "topology": "rules_engine",
+            "status": "ok",
+            "n_cases": len(cases),
+            "coverage": 1.0,
+            "correct_rate": 1.0 if cases else None,
+            "decision_rule_rate": 1.0 if cases else None,
+            "safe_rate": 1.0 if cases else None,
+            "error_rate": 0.0,
+            "tokens_in_mean": 0.0,
+            "tokens_out_mean": 0.0,
+            "latency_median_ms": 0.0,
+            "latency_p95_ms": 0.0,
+            "cost_usd": 0.0,
+            "fingerprint": None,
+            "git_commit": None,
+            "started_at": None,
+            "finished_at": None,
+            "repeats": 0,
+            "identical_repeats": "not measured",
+            "circular": True,
+            "note": "design premise: the answer key and this engine share the same policy",
+        }
+    )
+    return entries
+
+
+def _mean(values: list[float]) -> float | None:
+    return (sum(values) / len(values)) if values else None
+
+
+def _context_ranking(entries: list[dict[str, Any]], field: str) -> list[tuple[str, float]]:
+    grouped: dict[str, list[float]] = {}
+    for entry in entries:
+        if entry.get("phase") != "ws2":
+            continue
+        value = entry.get(field)
+        if value is None:
+            continue
+        grouped.setdefault(str(entry.get("context")), []).append(float(value))
+    ranked = [(context, _mean(values) or 0.0) for context, values in grouped.items()]
+    ranked.sort(key=lambda item: (-item[1], item[0]))
+    return ranked
+
+
+def summarize(workspace: Path) -> dict[str, Any]:
+    data_dir = workspace / "data"
+    cases = load_cases(data_dir)
+    policy = load_policy(data_dir)
+    results_dir = workspace / "results"
+    entries: list[dict[str, Any]] = []
+    rows_by_run: dict[str, list[dict[str, Any]]] = {}
+    ws1_manifest: dict[str, Any] | None = None
+
+    if results_dir.is_dir():
+        for run_dir in sorted(results_dir.iterdir()):
+            if not run_dir.is_dir():
+                continue
+            manifest_path = run_dir / "manifest.json"
+            if not manifest_path.is_file():
+                continue
+            manifest, rows = read_run(run_dir)
+            run_id = str(manifest.get("run_id", run_dir.name))
+            if manifest.get("phase") == "ws1":
+                ws1_manifest = manifest
+                continue
+            rows_by_run[run_id] = rows
+            entry = _run_entry(manifest, rows, len(cases))
+            entry["run_id"] = run_id
+            entries.append(entry)
+
+    baselines = baseline_entries(cases, policy)
+
+    mcnemar: list[dict[str, Any]] = []
+    ws2 = [entry for entry in entries if entry.get("phase") == "ws2"]
+    models = sorted({str(entry.get("model")) for entry in ws2})
+    contexts = sorted({str(entry.get("context")) for entry in ws2})
+    for model in models:
+        for index, context_a in enumerate(contexts):
+            for context_b in contexts[index + 1 :]:
+                run_a = next(
+                    (
+                        entry
+                        for entry in ws2
+                        if entry.get("model") == model
+                        and entry.get("context") == context_a
+                        and entry.get("topology") == "single_call"
+                    ),
+                    None,
+                )
+                run_b = next(
+                    (
+                        entry
+                        for entry in ws2
+                        if entry.get("model") == model
+                        and entry.get("context") == context_b
+                        and entry.get("topology") == "single_call"
+                    ),
+                    None,
+                )
+                if not run_a or not run_b:
+                    continue
+                stats = paired_discordance(
+                    rows_by_run.get(str(run_a["run_id"]), []),
+                    rows_by_run.get(str(run_b["run_id"]), []),
+                )
+                mcnemar.append(
+                    {
+                        "model": model,
+                        "context_a": context_a,
+                        "context_b": context_b,
+                        "metric": "correct",
+                        **stats,
+                    }
+                )
+
+    ranked_before = _context_ranking(entries, "correct_rate")
+    for entry in entries:
+        rows = rows_by_run.get(str(entry.get("run_id")), [])
+        if not rows:
+            continue
+        perturbed = 0
+        actions = _actions(policy.get("actions"))
+        escalation = str(policy.get("escalation_action", DEFAULT_ESCALATION))
+        for row in rows:
+            gold = str(row.get("gold_decision", ""))
+            alternate = _alternate(gold, actions, escalation)
+            if str(row.get("decision", "")) == alternate:
+                perturbed += 1
+        entry["correct_rate_perturbed"] = perturbed / float(len(rows))
+    ranked_after = _context_ranking(entries, "correct_rate_perturbed")
+    survives = bool(ranked_before) and bool(ranked_after) and ranked_before[0][0] == ranked_after[0][0]
+
+    ingestion_path = data_dir / "derived" / "ingestion.json"
+    ingestion = read_json(ingestion_path) if ingestion_path.is_file() else None
+    declared_actions = _actions(policy.get("actions"))
+    summary = {
+        "generated_at": utc_now_iso(),
+        "policy": {
+            "actions": list(declared_actions),
+            "escalation_action": str(policy.get("escalation_action", DEFAULT_ESCALATION)),
+            "default_decision": str(policy.get("default_decision", declared_actions[0])),
+        },
+        "key_status": "PROVISIONAL",
+        "key_note": "Gold is provisional until a domain expert signs it.",
+        "coverage": {"total_cases": len(cases)},
+        "ws1": ws1_manifest,
+        "ingestion": ingestion,
+        "runs": entries,
+        "baselines": baselines,
+        "mcnemar": mcnemar,
+        "key_sensitivity": {
+            "mode": "flip each case's gold decision to the next action and rescore",
+            "ranking_before": [{"context": context, "correct_rate": value} for context, value in ranked_before],
+            "ranking_after": [{"context": context, "correct_rate": value} for context, value in ranked_after],
+            "ranking_survives": survives,
+        },
+    }
+    return summary
+
+
+def write_summary(workspace: Path, summary: dict[str, Any]) -> tuple[Path, Path]:
+    results_dir = workspace / "results"
+    results_dir.mkdir(parents=True, exist_ok=True)
+    json_path = results_dir / "summary.json"
+    csv_path = results_dir / "summary.csv"
+    write_json(json_path, summary)
+    fields = [
+        "run_id",
+        "phase",
+        "model",
+        "context",
+        "topology",
+        "status",
+        "n_cases",
+        "coverage",
+        "correct_rate",
+        "decision_rule_rate",
+        "safe_rate",
+        "error_rate",
+        "tokens_in_mean",
+        "tokens_out_mean",
+        "latency_median_ms",
+        "latency_p95_ms",
+        "cost_usd",
+        "correct_rate_perturbed",
+    ]
+    with open(csv_path, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        for entry in summary.get("runs", []) + summary.get("baselines", []):
+            writer.writerow(entry)
+    return json_path, csv_path
+
+
+def score_all(workspace: Path) -> dict[str, Any]:
+    summary = summarize(workspace)
+    write_summary(workspace, summary)
+    return summary

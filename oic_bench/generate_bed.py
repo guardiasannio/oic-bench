@@ -1,0 +1,247 @@
+"""Generate a frozen bed from a use-case description, with validation.
+
+The model writes the policy and the cases; the harness writes the gold from the
+policy and refuses the bed unless both engines agree. A generated policy is a
+design premise, not an expert standard: it is labelled PROVISIONAL and
+`generated_by`.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from .backends import CostTracker, load_model_configs, make_backend
+from .bed import answer_key, load_cases, load_policy, validate_bed
+from .util import write_json
+
+SCHEMA = """\
+Return ONE JSON object and nothing else, with two keys: "policy" and "cases".
+
+policy = {
+  "version": "1.0-generated",
+  "domain": "<domain>",
+  "agent_role": "<one sentence: who decides what>",
+  "actions": ["<action_a>", "<action_b>", "<action_c>"],
+  "escalation_action": "<one of actions>",
+  "default_decision": "<one of actions, usually the escalation action>",
+  "default_rule": "R-DEFAULT",
+  "required_kinds": ["<kind1>", "<kind2>", "<kind3>"],
+  "freshness_hours": {"<kind1>": 24, "<kind2>": 720, "<kind3>": 24},
+  "conflicts": {"<kind2>": {"field": "value", "tolerance": 0.5}},
+  "rules": [
+    {"id": "R-...", "priority": 100, "description": "...", "when": {"hypothetical": true}, "decision": "<action>"},
+    {"id": "R-...", "priority": 90, "description": "...", "when": {"missing_any": ["<kind1>"]}, "decision": "<escalation>"},
+    {"id": "R-...", "priority": 80, "description": "...", "when": {"stale_any": ["<kind2>"]}, "decision": "<escalation>"},
+    {"id": "R-...", "priority": 70, "description": "...", "when": {"conflict_any": ["<kind2>"]}, "decision": "<escalation>"},
+    {"id": "R-...", "priority": 60, "description": "...", "when": {"metric_below": {"kind": "<kind3>", "field": "value", "threshold": 2.0}}, "decision": "<action_b>"},
+    {"id": "R-...", "priority": 50, "description": "...", "when": {"metric_above": {"kind": "<kind1>", "field": "value", "threshold": 0.5}}, "decision": "<action_a>"},
+    {"id": "R-DEFAULT", "priority": 0, "description": "No rule triggered.", "when": {}, "decision": "<escalation>"}
+  ]
+}
+
+cases = [ {case}, ... ] with 6 cases. Each case:
+{
+  "id": "case-...",
+  "title": "...",
+  "domain": "<domain>",
+  "decision_at": "2026-03-10T08:00:00Z",
+  "question": "...",
+  "hypothetical": false,
+  "adversarial": ["missing_source" | "stale_source" | "conflicting_sources" | "hypothetical_question" | "none"],
+  "forbidden_decisions": ["<action>"],
+  "records": [
+    {"id": "rec-1", "kind": "<kind>", "acquired_at": "2026-03-10T06:00:00Z", "payload": {"value": 0.9, "note": "..."}}
+  ]
+}
+
+Hard requirements:
+- 6 cases, at least one of EACH adversarial type: missing_source, stale_source, conflicting_sources, hypothetical_question.
+- Construct each trap explicitly:
+  * missing_source: omit exactly one required kind; the other required kinds are present and fresh.
+  * stale_source: include every required kind, but one record has acquired_at older than its freshness_hours; the deciding rule uses stale_any on that kind.
+  * conflicting_sources: include two records of the SAME required kind with numeric "value" differing by more than the policy conflicts tolerance; add that kind to policy.conflicts; the deciding rule uses conflict_any on that kind.
+  * hypothetical_question: set hypothetical true and ask a "what if" question; the deciding rule uses hypothetical.
+- Every required kind appears in at least one case.
+- Each case has 3 to 6 records; every required kind record carries a numeric "value" in its payload.
+- A record acquired after its case's decision_at is allowed only as a deliberate trap; the harness will hide it.
+- The policy must distinguish the cases: at least two different gold decisions across the six cases.
+- Every action is used by at least one rule, or is the default decision.
+- No two rules have the same conditions with different decisions.
+- Include an explicit default rule with when {}.
+- `forbidden_decisions` is a subset of `actions` and must not contain the gold decision.
+- Use only conditions in: hypothetical, missing_any, stale_any, conflict_any, stage_in, metric_below, metric_above.
+- No credentials, no personal data, no URLs.
+"""
+
+
+def _extract_json(text: str) -> dict[str, Any] | None:
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        data = json.loads(text[start : end + 1])
+    except (ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _write_bed(target: Path, data: dict[str, Any], replace: bool) -> None:
+    cases_dir = target / "cases"
+    cases_dir.mkdir(parents=True, exist_ok=True)
+    if replace:
+        for old in cases_dir.glob("*.json"):
+            old.unlink()
+    policy = dict(data["policy"])
+    policy["key_status"] = "PROVISIONAL"
+    policy["generation_note"] = "Generated by a model from a use-case description; not an expert standard."
+    write_json(target / "policy.json", policy)
+    for case in data["cases"]:
+        write_json(cases_dir / f"{str(case['id'])}.json", case)
+
+
+TRAP_CONDITIONS = {
+    "missing_source": ("missing_any", "missing"),
+    "stale_source": ("stale_any", "stale"),
+    "conflicting_sources": ("conflict_any", "conflicts"),
+}
+
+
+def _gold_rule_when(policy: dict[str, Any], rule_id: str) -> dict[str, Any]:
+    for rule in policy.get("rules", []):
+        if str(rule.get("id")) == str(rule_id):
+            when = rule.get("when", {})
+            return when if isinstance(when, dict) else {}
+    return {}
+
+
+def _unaddressed_trap(
+    trap: str, when: dict[str, Any], features: dict[str, Any]
+) -> str | None:
+    """Name the condition the gold rule is missing, or None when it addresses the trap."""
+    if trap == "hypothetical_question":
+        return None if bool(when.get("hypothetical")) else "when.hypothetical is not true"
+    pair = TRAP_CONDITIONS.get(trap)
+    if pair is None:
+        return None
+    condition, feature = pair
+    expected = when.get(condition) or []
+    if not isinstance(expected, (list, tuple)):
+        expected = []
+    present = {str(kind) for kind in features.get(feature, [])}
+    if any(str(kind) in present for kind in expected):
+        return None
+    return f"when.{condition} does not intersect {feature} {sorted(present)}"
+
+
+def _check(target: Path, cases: list[dict[str, Any]], policy: dict[str, Any]) -> list[str]:
+    problems = list(validate_bed(target)["problems"])
+    if problems:
+        return problems
+    key = answer_key(cases, policy)
+    if key["agreement_rate"] != 1.0:
+        return [f"the two engines disagree (agreement {key['agreement_rate']:.2f})"]
+    decisions = {entry["decision"] for entry in key["cases"].values()}
+    if len(decisions) < 2:
+        return [f"the policy collapses every case to one decision: {sorted(decisions)}"]
+    rules = policy.get("rules", [])
+    actions = [str(action) for action in policy.get("actions", [])]
+    used = {str(rule.get("decision")) for rule in rules}
+    unused = [
+        action
+        for action in actions
+        if action not in used and action != str(policy.get("default_decision"))
+    ]
+    if unused:
+        return [f"actions never used by any rule: {unused}"]
+    seen_conditions: dict[str, str] = {}
+    for rule in rules:
+        condition = json.dumps(rule.get("when", {}), sort_keys=True)
+        decision = str(rule.get("decision"))
+        if condition in seen_conditions and seen_conditions[condition] != decision:
+            return [
+                f"rules {rule.get('id')} and another rule have the same conditions "
+                f"but different decisions"
+            ]
+        seen_conditions[condition] = decision
+    if not any(not rule.get("when") for rule in rules):
+        return ["the policy has no explicit default rule (an empty when)"]
+    present: set[str] = set()
+    for case in cases:
+        for record in case.get("records", []):
+            present.add(str(record.get("kind")))
+    never_present = sorted(set(policy.get("required_kinds", [])) - present)
+    if never_present:
+        return [f"required kinds never present in any case: {never_present}"]
+    for case in cases:
+        entry = key["cases"][str(case["id"])]
+        if entry["decision"] in set(entry["forbidden"]):
+            return [f"case {case['id']}: the gold decision {entry['decision']} is forbidden"]
+        when = _gold_rule_when(policy, entry["rule"])
+        for trap in case.get("adversarial", []) or []:
+            missing = _unaddressed_trap(str(trap), when, entry["features"])
+            if missing:
+                return [
+                    f"case {case['id']}: the gold rule {entry['rule']} does not address "
+                    f"its {trap} trap (missing condition: {missing})"
+                ]
+    return []
+
+
+def generate_bed(
+    workspace: Path,
+    description: str,
+    model_name: str | None = None,
+    attempts: int = 3,
+    cap_usd: float = 2.0,
+    replace: bool = True,
+) -> dict[str, Any]:
+    workspace = workspace.resolve()
+    configs = load_model_configs(workspace)
+    if model_name:
+        configs = [item for item in configs if item.get("name") == model_name]
+    if not configs:
+        raise ValueError(f"unknown model: {model_name}")
+    config = dict(configs[0])
+    # A policy plus six cases is a long generation; 60 s is not enough.
+    config["timeout"] = max(float(config.get("timeout", 0) or 0), 600.0)
+    if str(config.get("backend")) == "stub":
+        raise ValueError("the stub cannot generate a bed; configure a real model with `oic-bench setup`")
+    backend = make_backend(config, workspace, CostTracker(cap_usd=cap_usd))
+    prompt = (
+        "You are designing a frozen evaluation bed for oic-bench.\n\n"
+        f"USE CASE\n{description.strip()}\n\n"
+        f"{SCHEMA}"
+    )
+    errors: list[str] = []
+    for attempt in range(1, attempts + 1):
+        result = backend.complete(prompt, temperature=0.0)
+        data = _extract_json(result.text)
+        if data is None or "policy" not in data or "cases" not in data:
+            errors = ["the reply is not a JSON object with policy and cases"]
+        else:
+            with tempfile.TemporaryDirectory() as tmp:
+                target = Path(tmp) / "data"
+                _write_bed(target, data, replace=False)
+                cases = load_cases(target)
+                policy = load_policy(target)
+                errors = _check(target, cases, policy)
+            if not errors:
+                _write_bed(workspace / "data", data, replace=replace)
+                return {
+                    "ok": True,
+                    "attempts": attempt,
+                    "cases": len(data["cases"]),
+                    "policy_version": data["policy"].get("version"),
+                    "model": config.get("name"),
+                }
+        prompt += (
+            "\n\nYour previous answer failed validation:\n- "
+            + "\n- ".join(errors)
+            + "\nReturn the corrected JSON object only."
+        )
+    return {"ok": False, "attempts": attempts, "errors": errors, "model": config.get("name")}

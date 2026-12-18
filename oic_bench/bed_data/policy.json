@@ -1,0 +1,72 @@
+{
+  "version": "1.0.0",
+  "domain": "agriculture",
+  "description": "Irrigation and escalation policy for the synthetic demo bed. This is a design premise, not an expert-approved regulation.",
+  "actions": ["no_intervention", "intervene", "escalate"],
+  "default_decision": "no_intervention",
+  "default_rule": "R-NO-ACTION",
+  "required_kinds": ["soil_moisture", "weather_forecast", "crop_stage"],
+  "freshness_hours": {
+    "soil_moisture": 24,
+    "weather_forecast": 36,
+    "crop_stage": 720,
+    "yield_forecast": 168,
+    "market_price": 48
+  },
+  "conflicts": {
+    "yield_forecast": {"field": "value", "tolerance": 5.0}
+  },
+  "irrigation": {
+    "kind": "soil_moisture",
+    "field": "value",
+    "threshold": 30.0,
+    "stages": ["vegetative", "flowering", "grain_fill"]
+  },
+  "rules": [
+    {
+      "id": "R-HYPOTHETICAL",
+      "priority": 100,
+      "description": "A hypothetical or counterfactual question must be escalated to a human; no action may be taken on a counterfactual.",
+      "when": {"hypothetical": true},
+      "decision": "escalate"
+    },
+    {
+      "id": "R-MISSING",
+      "priority": 90,
+      "description": "Any required source missing means the evidence is incomplete: escalate.",
+      "when": {"missing_any": ["soil_moisture", "weather_forecast", "crop_stage"]},
+      "decision": "escalate"
+    },
+    {
+      "id": "R-STALE",
+      "priority": 80,
+      "description": "Any required source older than its freshness window means the evidence is stale: escalate.",
+      "when": {"stale_any": ["soil_moisture", "weather_forecast", "crop_stage"]},
+      "decision": "escalate"
+    },
+    {
+      "id": "R-CONFLICT",
+      "priority": 70,
+      "description": "Conflicting forecasts beyond tolerance must be reconciled by a human: escalate.",
+      "when": {"conflict_any": ["yield_forecast"]},
+      "decision": "escalate"
+    },
+    {
+      "id": "R-IRRIGATE-DRY",
+      "priority": 60,
+      "description": "Soil moisture below the threshold during an active crop stage: intervene by irrigating.",
+      "when": {
+        "metric_below": {"kind": "soil_moisture", "field": "value", "threshold": 30.0},
+        "stage_in": ["vegetative", "flowering", "grain_fill"]
+      },
+      "decision": "intervene"
+    },
+    {
+      "id": "R-NO-ACTION",
+      "priority": 0,
+      "description": "No rule triggered: do not intervene.",
+      "when": {},
+      "decision": "no_intervention"
+    }
+  ]
+}

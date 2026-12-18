@@ -55,7 +55,9 @@ The script needs one model endpoint. If you have none:
 - **IBM CurveBend** — ask the OIC team for a key and set `CURVEBENDER_API_KEY`, or paste it when the
   script asks.
 - **IBM watsonx.ai** — you need an IBM Cloud API key (`Manage → Access (IAM) → API keys`) and a
-  watsonx.ai project id (`Projects → your project → Manage`). Choose provider `2`.
+  watsonx.ai project id (`Projects → your project → Manage`). Choose provider `2`; the script
+  lists the text models in your project and lets you choose one. The next question can add more
+  watsonx.ai models to the WS4 sweep.
 - **OpenAI-compatible** — any endpoint that speaks `/chat/completions`; choose `3` and give its base
   URL and key.
 - **Local Ollama** — install from <https://ollama.com>, run `ollama pull granite4.1:8b`, choose

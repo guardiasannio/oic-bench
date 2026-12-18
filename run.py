@@ -75,7 +75,7 @@ PROVIDERS = {
 DEFAULT_MODELS = {
     "curvebend": CURVEBEND_DEFAULT_MODEL,
     "openai-compatible": "",
-    "watsonx": "meta-llama/llama-3-3-70b-instruct",
+    "watsonx": "",
     "ollama": "granite4.1:8b",
 }
 
@@ -197,6 +197,28 @@ def _resolve_watsonx_models(selection: str, available: list[str]) -> list[str]:
     return chosen
 
 
+WATSONX_NON_DECISION = (
+    "embedding",
+    "embed",
+    "rerank",
+    "rtrvr",
+    "slate",
+    "e5",
+    "ttm",
+    "-base",
+    "gptq",
+    "minilm",
+    "sentence-transformers",
+    "bge",
+    "gte",
+)
+
+
+def _is_watsonx_decision_model(model_id: str) -> bool:
+    lowered = model_id.lower()
+    return not any(word in lowered for word in WATSONX_NON_DECISION)
+
+
 def _list_watsonx_models(url: str, key_env: str, project: str) -> list[str]:
     """List the text models of the member's project, from the member's key.
 
@@ -228,11 +250,7 @@ def _list_watsonx_models(url: str, key_env: str, project: str) -> list[str]:
             if item.get("model_id")
         }
     )
-    return [
-        model_id
-        for model_id in ids
-        if not any(word in model_id.lower() for word in ("embedding", "rerank", "rtrvr", "slate", "e5", "ttm", "-base", "gptq"))
-    ]
+    return [model_id for model_id in ids if _is_watsonx_decision_model(model_id)]
 
 
 def _watsonx_entries(
@@ -443,6 +461,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"missing credential: set {key_env}", file=sys.stderr)
                 return 2
             credential = getpass.getpass(f"     {key_env}: ").strip()
+            if credential:
+                os.environ[key_env] = credential
     elif provider == "watsonx":
         project = project or os.environ.get("WATSONX_PROJECT_ID")
         if not project:
@@ -456,12 +476,29 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"missing credential: set {key_env}", file=sys.stderr)
                 return 2
             credential = getpass.getpass(f"     {key_env}: ").strip()
+            if credential:
+                os.environ[key_env] = credential
         url = url or "https://us-south.ml.cloud.ibm.com"
     else:
         url = url or "http://localhost:11434"
 
     # 3/3 — the model
     model = args.model
+    if not model and provider == "watsonx" and interactive:
+        available = _list_watsonx_models(url, key_env, project)
+        if available:
+            print("     watsonx text models in your project:")
+            for index, model_id in enumerate(available, 1):
+                print(f"       {index}. {model_id}")
+            chosen = input("     3/3  Model number or id: ").strip()
+            picked = _resolve_watsonx_models(chosen, available)
+            if picked:
+                model = picked[0]
+        else:
+            print(
+                "     could not list the project's models; type the id.",
+                file=sys.stderr,
+            )
     if not model:
         default = default_model or preferred_model or DEFAULT_MODELS[provider]
         if not interactive:

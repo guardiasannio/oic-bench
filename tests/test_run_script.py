@@ -25,6 +25,28 @@ class RunScriptTests(unittest.TestCase):
         self.assertEqual(entries[0]["project"], "project-1")
         self.assertEqual(entries[0]["key_env"], "WATSONX_APIKEY")
 
+    def test_watsonx_decision_filter_removes_embedding_models(self) -> None:
+        self.assertTrue(run._is_watsonx_decision_model("ibm/granite-4-h-small"))
+        self.assertTrue(
+            run._is_watsonx_decision_model("meta-llama/llama-3-3-70b-instruct")
+        )
+        self.assertFalse(
+            run._is_watsonx_decision_model("sentence-transformers/all-minilm-l6-v2")
+        )
+        self.assertFalse(run._is_watsonx_decision_model("ibm/granite-embedding-278m"))
+
+    def test_watsonx_selection_accepts_numbers_and_ids(self) -> None:
+        available = [
+            "meta-llama/llama-3-1-8b",
+            "mistralai/mistral-small-3-1-24b-instruct-2503",
+        ]
+        self.assertEqual(run._resolve_watsonx_models("1, 2", available), available)
+        self.assertEqual(
+            run._resolve_watsonx_models("mistralai/mistral-small-3-1-24b-instruct-2503", available),
+            [available[1]],
+        )
+        self.assertEqual(run._resolve_watsonx_models("9", available), [])
+
     def test_provider_aliases(self) -> None:
         self.assertEqual(run._provider("1"), "curvebend")
         self.assertEqual(run._provider("curvebe"), "curvebend")

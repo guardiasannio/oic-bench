@@ -36,6 +36,17 @@ class RunScriptTests(unittest.TestCase):
         )
         self.assertFalse(run._is_watsonx_decision_model("ibm/granite-embedding-278m"))
 
+    def test_watsonx_primary_and_sweep_split(self) -> None:
+        available = ["model-a", "model-b", "model-c"]
+        self.assertEqual(
+            run._watsonx_primary_and_sweep("2,3", available),
+            ("model-b", ["model-c"]),
+        )
+        self.assertEqual(
+            run._watsonx_primary_and_sweep("", available),
+            ("", []),
+        )
+
     def test_watsonx_selection_accepts_numbers_and_ids(self) -> None:
         available = [
             "meta-llama/llama-3-1-8b",

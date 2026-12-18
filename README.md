@@ -28,7 +28,8 @@ python3 run.py
 It asks for three things:
 
 1. the use case in one paragraph;
-2. the provider and API key — IBM CurveBend / OpenAI-compatible, IBM watsonx, or local Ollama;
+2. the provider and API key — IBM CurveBend, IBM watsonx.ai (only watsonx models, no local
+   model), another OpenAI-compatible endpoint, or local Ollama;
 3. the model id.
 
 Then it builds the frozen bed, runs **WS1–WS4**, writes `workspace/reports/report.html`, and
@@ -56,8 +57,8 @@ The script needs one model endpoint. If you have none:
   script asks.
 - **IBM watsonx.ai** — you need an IBM Cloud API key (`Manage → Access (IAM) → API keys`) and a
   watsonx.ai project id (`Projects → your project → Manage`). Choose provider `2`; the script
-  lists the text models in your project and lets you choose one. The next question can add more
-  watsonx.ai models to the WS4 sweep.
+  lists the text models in your project. Select one or more: the first is the primary, the others
+  form the WS4 sweep. No local model is needed.
 - **OpenAI-compatible** — any endpoint that speaks `/chat/completions`; choose `3` and give its base
   URL and key.
 - **Local Ollama** — install from <https://ollama.com>, run `ollama pull granite4.1:8b`, choose

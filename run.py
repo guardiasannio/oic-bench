@@ -85,6 +85,7 @@ No model key yet?
   2. IBM watsonx.ai: you need an IBM Cloud API key and a watsonx.ai project id.
      - API key: IBM Cloud -> Manage -> Access (IAM) -> API keys.
      - Project: watsonx.ai -> Projects -> open or create a project; copy its project id.
+     Choose 2, then select one or more models from your project. No local model is needed.
   3. OpenAI-compatible: any endpoint that speaks /chat/completions; give its base URL and key.
   4. Local Ollama: install from https://ollama.com, then `ollama pull granite4.1:8b`.
   5. No model at all: see the flow on the bundled demo with the deterministic stub:
@@ -271,6 +272,16 @@ def _watsonx_entries(
     ]
 
 
+def _watsonx_primary_and_sweep(
+    selection: str, available: list[str]
+) -> tuple[str, list[str]]:
+    """The first selected watsonx model is the primary; the rest are the WS4 sweep."""
+    picked = _resolve_watsonx_models(selection, available)
+    if not picked:
+        return "", []
+    return picked[0], picked[1:]
+
+
 def _pick_default(ids: list[str]) -> str:
     for needle in ("deepseek-v4.1", "deepseek-v4", "granite-5", "granite"):
         for model_id in ids:
@@ -388,7 +399,7 @@ def main(argv: list[str] | None = None) -> int:
         while True:
             print("2/3  Provider")
             print("     1. IBM CurveBend (key only)")
-            print("     2. IBM watsonx.ai")
+            print("     2. IBM watsonx.ai — only watsonx models (no local model)")
             print("     3. Another OpenAI-compatible endpoint")
             print("     4. Local Ollama")
             print("     5. I do not have a key yet; show the options")
@@ -483,6 +494,7 @@ def main(argv: list[str] | None = None) -> int:
         url = url or "http://localhost:11434"
 
     # 3/3 — the model
+    preselected_test_models: list[str] = []
     model = args.model
     if not model and provider == "watsonx" and interactive:
         available = _list_watsonx_models(url, key_env, project)
@@ -491,13 +503,15 @@ def main(argv: list[str] | None = None) -> int:
             for index, model_id in enumerate(available, 1):
                 print(f"       {index}. {model_id}")
             suffix = f" [{default_model}]" if default_model else ""
-            chosen = input(f"     3/3  Model number or id{suffix}: ").strip()
+            chosen = input(
+                f"     3/3  Model number or id, one or more, comma-separated{suffix}: "
+            ).strip()
             if not chosen and default_model:
                 model = default_model
             else:
-                picked = _resolve_watsonx_models(chosen, available)
-                if picked:
-                    model = picked[0]
+                model, preselected_test_models = _watsonx_primary_and_sweep(
+                    chosen, available
+                )
         else:
             print(
                 "     could not list the project's models; type the id.",
@@ -536,6 +550,9 @@ def main(argv: list[str] | None = None) -> int:
 
     primary_name = str((setup.get("config") or {}).get("name", ""))
     test_models = [str(item) for item in (args.watsonx_test_model or [])]
+    for candidate in preselected_test_models:
+        if candidate not in test_models:
+            test_models.append(candidate)
     existing_ws4 = [
         item
         for item in load_model_configs(root)
@@ -561,7 +578,7 @@ def main(argv: list[str] | None = None) -> int:
         or (str(existing_ws4[0].get("project") or "") if existing_ws4 else "")
         or (project if provider == "watsonx" and project else "")
     )
-    if interactive:
+    if interactive and not (provider == "watsonx" and preselected_test_models):
         answer = input(
             "\n4/4  Add or replace IBM watsonx.ai models to the WS4 sweep? [y/N] "
         ).strip().lower()

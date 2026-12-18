@@ -22,15 +22,18 @@ class RunScriptTests(unittest.TestCase):
         self.assertEqual(entries[0]["key_env"], "WATSONX_APIKEY")
 
     def test_watsonx_multi_select(self) -> None:
-        resolved = run._resolve_watsonx_models("1,3")
+        available = [
+            "meta-llama/llama-3-3-70b-instruct",
+            "mistralai/mistral-small-3-1-24b-instruct-2503",
+            "meta-llama/llama-3-1-8b",
+        ]
         self.assertEqual(
-            resolved,
-            [
-                "meta-llama/llama-3-3-70b-instruct",
-                "meta-llama/llama-3-1-8b",
-            ],
+            run._resolve_watsonx_models("1,3", available),
+            ["meta-llama/llama-3-3-70b-instruct", "meta-llama/llama-3-1-8b"],
         )
-        mixed = run._resolve_watsonx_models("2, meta-llama/llama-3-3-70b-instruct,2")
+        mixed = run._resolve_watsonx_models(
+            "2, meta-llama/llama-3-3-70b-instruct,2", available
+        )
         self.assertEqual(
             mixed,
             [

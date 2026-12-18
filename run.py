@@ -98,15 +98,8 @@ def _discover_models(url: str, key_env: str) -> list[str]:
     ]
 
 
-WATSONX_MODELS = [
-    ("meta-llama/llama-3-3-70b-instruct", "large"),
-    ("mistralai/mistral-small-3-1-24b-instruct-2503", "mid"),
-    ("meta-llama/llama-3-1-8b", "small, text generation only"),
-]
-
-
-def _resolve_watsonx_models(selection: str) -> list[str]:
-    """Resolve a mixed list of numbers and ids, preserving order and no duplicates."""
+def _resolve_watsonx_models(selection: str, available: list[str]) -> list[str]:
+    """Resolve a mixed list of numbers and ids against the member's own model list."""
     chosen: list[str] = []
     for part in selection.split(","):
         part = part.strip()
@@ -114,13 +107,51 @@ def _resolve_watsonx_models(selection: str) -> list[str]:
             continue
         if part.isdigit():
             index = int(part) - 1
-            if 0 <= index < len(WATSONX_MODELS):
-                model = WATSONX_MODELS[index][0]
+            if 0 <= index < len(available):
+                model = available[index]
                 if model not in chosen:
                     chosen.append(model)
         elif part not in chosen:
             chosen.append(part)
     return chosen
+
+
+def _list_watsonx_models(url: str, key_env: str, project: str) -> list[str]:
+    """List the text models of the member's project, from the member's key.
+
+    Nothing is assumed about the project: the list comes from
+    /ml/v1/foundation_model_specs. Base, embedding, rerank and TTM models are
+    filtered out because they are not decision models for this harness.
+    """
+    try:
+        token = WatsonxBackend(
+            model="",
+            tracker=CostTracker(cap_usd=0.0),
+            project=project,
+            url=url,
+            key_env=key_env,
+        )._token()
+        request = urllib.request.Request(
+            f"{url.rstrip('/')}/ml/v1/foundation_model_specs?version=2024-05-01",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            method="GET",
+        )
+        with urllib.request.urlopen(request, timeout=60) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError):
+        return []
+    ids = sorted(
+        {
+            str(item.get("model_id"))
+            for item in data.get("resources", [])
+            if item.get("model_id")
+        }
+    )
+    return [
+        model_id
+        for model_id in ids
+        if not any(word in model_id.lower() for word in ("embedding", "rerank", "ttm", "-base"))
+    ]
 
 
 def _watsonx_entries(
@@ -303,24 +334,46 @@ def main(argv: list[str] | None = None) -> int:
 
     primary_name = str((setup.get("config") or {}).get("name", ""))
     test_models = [str(item) for item in (args.watsonx_test_model or [])]
+    watsonx_url = (
+        args.watsonx_url
+        or os.environ.get("WATSONX_URL")
+        or "https://us-south.ml.cloud.ibm.com"
+    )
+    watsonx_key_env = args.watsonx_key_env or "WATSONX_APIKEY"
+    watsonx_project = args.watsonx_project or os.environ.get("WATSONX_PROJECT_ID")
     if interactive and provider != "watsonx":
         answer = input(
             "\n4/4  Add IBM watsonx.ai models to the WS4 sweep? [y/N] "
         ).strip().lower()
         if answer in {"y", "yes"}:
-            print("     watsonx text models commonly available:")
-            for index, (model, role) in enumerate(WATSONX_MODELS, 1):
-                print(f"       {index}. {model} ({role})")
-            chosen = input(
-                "     Select one or more by number or id, comma-separated [1,2,3]: "
-            ).strip()
-            test_models = _resolve_watsonx_models(chosen or "1,2,3")
+            if not watsonx_project:
+                watsonx_project = input("     watsonx project id: ").strip()
+            if not os.environ.get(watsonx_key_env):
+                watsonx_credential = getpass.getpass(f"     {watsonx_key_env}: ").strip()
+                if watsonx_credential:
+                    save_credential(root, watsonx_key_env, watsonx_credential)
+            if watsonx_project and os.environ.get(watsonx_key_env):
+                available = _list_watsonx_models(
+                    watsonx_url, watsonx_key_env, watsonx_project
+                )
+                if available:
+                    print("     watsonx text models in your project:")
+                    for index, model_id in enumerate(available, 1):
+                        print(f"       {index}. {model_id}")
+                    chosen = input(
+                        "     Select one or more by number or id, comma-separated: "
+                    ).strip()
+                    test_models = _resolve_watsonx_models(chosen, available)
+                else:
+                    print(
+                        "     could not list the models of this project; type the ids.",
+                        file=sys.stderr,
+                    )
+                    chosen = input("     watsonx model ids, comma-separated: ").strip()
+                    test_models = [item.strip() for item in chosen.split(",") if item.strip()]
+            else:
+                print("watsonx models skipped: key or project missing", file=sys.stderr)
     if test_models:
-        watsonx_url = args.watsonx_url or "https://us-south.ml.cloud.ibm.com"
-        watsonx_key_env = args.watsonx_key_env or "WATSONX_APIKEY"
-        watsonx_project = args.watsonx_project or os.environ.get("WATSONX_PROJECT_ID")
-        if not watsonx_project and interactive:
-            watsonx_project = input("     watsonx project id: ").strip()
         if not watsonx_project:
             print("watsonx models skipped: project id missing", file=sys.stderr)
             test_models = []

@@ -6,6 +6,7 @@ from pathlib import Path
 from oic_bench.asof import eligible_records
 from oic_bench.bed import answer_key, load_cases, load_policy, validate_bed
 from oic_bench.representations import build_representation
+from oic_bench.runner import _ws4_configs
 from oic_bench.topologies import RUNNERS, TOPOLOGIES
 
 DATA = Path(__file__).resolve().parent.parent / "examples" / "use-cases" / "physical-ai"
@@ -114,6 +115,18 @@ class PhysicalAIUseCaseTests(unittest.TestCase):
         self.assertIn("Plant P2 only", wiki.text)
         self.assertIn("selected | true", graph.text)
         self.assertIn("shadowed_by", graph.text)
+
+    def test_ws4_never_invents_model_ids_for_a_real_backend(self) -> None:
+        configs = [{"name": "one", "model": "real-model", "backend": "openai_compatible"}]
+        resolved, notes = _ws4_configs(configs)
+        self.assertEqual([item["model"] for item in resolved], ["real-model"])
+        self.assertTrue(any("no size sweep" in note for note in notes))
+
+    def test_ws4_stub_variants_are_labelled(self) -> None:
+        configs = [{"name": "stub", "model": "stub-1", "backend": "stub"}]
+        resolved, notes = _ws4_configs(configs)
+        self.assertEqual(len(resolved), 3)
+        self.assertTrue(any("stub variants" in note for note in notes))
 
     def test_the_nine_topologies_are_registered(self) -> None:
         self.assertEqual(len(TOPOLOGIES), 9)

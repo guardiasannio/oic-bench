@@ -372,6 +372,30 @@ def run_ws3(
     return manifests
 
 
+def _ws4_configs(
+    configs: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """A size sweep needs real models. Never invent model ids for a real backend.
+
+    The stub can carry small/base/large labels because it is plumbing and the
+    report says so; a real provider would receive a nonexistent model id.
+    """
+    if len(configs) >= 2:
+        return list(configs), ["model-size sweep"]
+    if not configs:
+        return [], []
+    if str(configs[0].get("backend")) == "stub":
+        base = dict(configs[0])
+        variants = []
+        for suffix in ("small", "base", "large"):
+            variant = dict(base)
+            variant["name"] = f"{base.get('name')}-{suffix}"
+            variant["model"] = f"{base.get('model')}-{suffix}"
+            variants.append(variant)
+        return variants, ["model-size sweep (stub variants, not model evidence)"]
+    return [dict(configs[0])], ["single configured model; no size sweep"]
+
+
 def run_ws4(
     workspace: Path,
     model_names: list[str] | None = None,
@@ -380,15 +404,7 @@ def run_ws4(
     cap_usd: float = DEFAULT_CAP_USD,
 ) -> list[dict[str, Any]]:
     context = context or best_context(workspace)
-    configs = _selected_models(workspace, model_names)
-    if len(configs) < 2:
-        base = dict(configs[0])
-        configs = []
-        for suffix in ("small", "base", "large"):
-            variant = dict(base)
-            variant["name"] = f"{base.get('name')}-{suffix}"
-            variant["model"] = f"{base.get('model')}-{suffix}"
-            configs.append(variant)
+    configs, notes = _ws4_configs(_selected_models(workspace, model_names))
     manifests = []
     for config in configs:
         manifests.append(
@@ -400,7 +416,7 @@ def run_ws4(
                 "single_call",
                 repeats=repeats,
                 cap_usd=cap_usd,
-                notes=["model-size sweep"],
+                notes=notes,
             )
         )
     return manifests

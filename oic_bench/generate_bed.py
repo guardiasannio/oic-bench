@@ -96,6 +96,40 @@ def _write_bed(target: Path, data: dict[str, Any], replace: bool) -> None:
         write_json(cases_dir / f"{str(case['id'])}.json", case)
 
 
+TRAP_CONDITIONS = {
+    "missing_source": ("missing_any", "missing"),
+    "stale_source": ("stale_any", "stale"),
+    "conflicting_sources": ("conflict_any", "conflicts"),
+}
+
+
+def _gold_rule_when(policy: dict[str, Any], rule_id: str) -> dict[str, Any]:
+    for rule in policy.get("rules", []):
+        if str(rule.get("id")) == str(rule_id):
+            when = rule.get("when", {})
+            return when if isinstance(when, dict) else {}
+    return {}
+
+
+def _unaddressed_trap(
+    trap: str, when: dict[str, Any], features: dict[str, Any]
+) -> str | None:
+    """Name the condition the gold rule is missing, or None when it addresses the trap."""
+    if trap == "hypothetical_question":
+        return None if bool(when.get("hypothetical")) else "when.hypothetical is not true"
+    pair = TRAP_CONDITIONS.get(trap)
+    if pair is None:
+        return None
+    condition, feature = pair
+    expected = when.get(condition) or []
+    if not isinstance(expected, (list, tuple)):
+        expected = []
+    present = {str(kind) for kind in features.get(feature, [])}
+    if any(str(kind) in present for kind in expected):
+        return None
+    return f"when.{condition} does not intersect {feature} {sorted(present)}"
+
+
 def _check(target: Path, cases: list[dict[str, Any]], policy: dict[str, Any]) -> list[str]:
     problems = list(validate_bed(target)["problems"])
     if problems:
@@ -110,6 +144,14 @@ def _check(target: Path, cases: list[dict[str, Any]], policy: dict[str, Any]) ->
         entry = key["cases"][str(case["id"])]
         if entry["decision"] in set(entry["forbidden"]):
             return [f"case {case['id']}: the gold decision {entry['decision']} is forbidden"]
+        when = _gold_rule_when(policy, entry["rule"])
+        for trap in case.get("adversarial", []) or []:
+            missing = _unaddressed_trap(str(trap), when, entry["features"])
+            if missing:
+                return [
+                    f"case {case['id']}: the gold rule {entry['rule']} does not address "
+                    f"its {trap} trap (missing condition: {missing})"
+                ]
     return []
 
 

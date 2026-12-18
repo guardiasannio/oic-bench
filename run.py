@@ -98,6 +98,31 @@ def _discover_models(url: str, key_env: str) -> list[str]:
     ]
 
 
+WATSONX_MODELS = [
+    ("meta-llama/llama-3-3-70b-instruct", "large"),
+    ("mistralai/mistral-small-3-1-24b-instruct-2503", "mid"),
+    ("meta-llama/llama-3-1-8b", "small, text generation only"),
+]
+
+
+def _resolve_watsonx_models(selection: str) -> list[str]:
+    """Resolve a mixed list of numbers and ids, preserving order and no duplicates."""
+    chosen: list[str] = []
+    for part in selection.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if part.isdigit():
+            index = int(part) - 1
+            if 0 <= index < len(WATSONX_MODELS):
+                model = WATSONX_MODELS[index][0]
+                if model not in chosen:
+                    chosen.append(model)
+        elif part not in chosen:
+            chosen.append(part)
+    return chosen
+
+
 def _watsonx_entries(
     models: list[str], url: str, key_env: str, project: str
 ) -> list[dict[str, str]]:
@@ -283,13 +308,13 @@ def main(argv: list[str] | None = None) -> int:
             "\n4/4  Add IBM watsonx.ai models to the WS4 sweep? [y/N] "
         ).strip().lower()
         if answer in {"y", "yes"}:
+            print("     watsonx text models commonly available:")
+            for index, (model, role) in enumerate(WATSONX_MODELS, 1):
+                print(f"       {index}. {model} ({role})")
             chosen = input(
-                "     watsonx model ids (comma-separated) "
-                "[meta-llama/llama-3-3-70b-instruct]: "
+                "     Select one or more by number or id, comma-separated [1,2,3]: "
             ).strip()
-            test_models = [item.strip() for item in chosen.split(",") if item.strip()] or [
-                "meta-llama/llama-3-3-70b-instruct"
-            ]
+            test_models = _resolve_watsonx_models(chosen or "1,2,3")
     if test_models:
         watsonx_url = args.watsonx_url or "https://us-south.ml.cloud.ibm.com"
         watsonx_key_env = args.watsonx_key_env or "WATSONX_APIKEY"

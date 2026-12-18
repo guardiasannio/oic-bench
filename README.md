@@ -31,15 +31,22 @@ It asks for three things:
 2. the provider and API key — IBM CurveBend / OpenAI-compatible, IBM watsonx, or local Ollama;
 3. the model id.
 
-Then it builds the frozen bed, runs **WS1–WS4**, writes `reports/report.html`, and prints three
-results: the best context with its correct rate, the cost in dollars and tokens, and the report
-path.
+Then it builds the frozen bed, runs **WS1–WS4**, writes `workspace/reports/report.html`, and
+prints three results: the best context with its correct rate, the cost in dollars and tokens, and
+the report path. Everything the run creates stays in `workspace/`, which is gitignored, so the
+bundled demo in `data/` is never overwritten.
 
 The credential is read with `getpass` and written only to a gitignored `.env` (mode 0600). It is
 never printed, logged or committed.
 
 If the model cannot produce a valid bed from the description, the script stops and says why; put
-`data/cases/*.json` and `data/policy.json` in place and rerun, or use a stronger model.
+`workspace/data/cases/*.json` and `workspace/data/policy.json` in place and rerun, or use a
+stronger model.
+
+After the review you can edit `workspace/data/policy.json` or `workspace/data/cases/*.json` and
+run `python3 run.py` again. The script reuses the saved use case, key and models: press Enter at
+the prompts to keep them. It does not regenerate a bed that is already in `workspace/data/`, and
+it keeps the IBM watsonx.ai models you added to the WS4 sweep.
 
 ## If you do not have a key yet
 

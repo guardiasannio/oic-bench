@@ -15,7 +15,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .backends import CostTracker, WatsonxBackend, models_path
+from .backends import CostTracker, WatsonxBackend, load_model_configs, models_path
 from .workspace import init_workspace
 
 ENV_EXAMPLE = """\
@@ -66,19 +66,54 @@ def _write_env(root: Path, key: str, value: str) -> None:
     os.environ[key] = value
 
 
-def _write_models(root: Path, config: dict[str, Any] | None, keep_stub: bool) -> None:
-    models = []
+def _stub_config() -> dict[str, Any]:
+    return {
+        "name": "stub",
+        "backend": "stub",
+        "model": "stub-1",
+        "label": "stub (deterministic plumbing, not evidence about a model)",
+    }
+
+
+def _model_identity(config: dict[str, Any]) -> tuple[str, str, str, str]:
+    return (
+        str(config.get("backend", "")),
+        str(config.get("model", "")),
+        str(config.get("base_url", config.get("url", ""))),
+        str(config.get("project", "")),
+    )
+
+
+def _write_models(
+    root: Path,
+    config: dict[str, Any] | None,
+    keep_stub: bool,
+    preserve_models: bool = False,
+) -> None:
+    """Write the model list.
+
+    A rerun after the bed review must keep the WS4 models the colleague added.
+    The first non-stub entry is the primary model by convention; a new setup
+    replaces it and keeps the entries after it. The shell or ``.env`` still
+    holds the credentials, so nothing is asked again.
+    """
+    models: list[dict[str, Any]] = [config] if config else []
+    if preserve_models and config:
+        old_models = load_model_configs(root)
+        replaced_primary = False
+        for item in old_models:
+            if not isinstance(item, dict) or str(item.get("backend")) == "stub":
+                continue
+            if not replaced_primary:
+                replaced_primary = True
+                continue
+            if str(item.get("name")) == str(config.get("name")):
+                continue
+            if _model_identity(item) == _model_identity(config):
+                continue
+            models.append(dict(item))
     if keep_stub:
-        models.append(
-            {
-                "name": "stub",
-                "backend": "stub",
-                "model": "stub-1",
-                "label": "stub (deterministic plumbing, not evidence about a model)",
-            }
-        )
-    if config:
-        models.append(config)
+        models.insert(0, _stub_config())
     path = models_path(root)
     path.write_text(
         json.dumps({"models": models}, indent=2, ensure_ascii=False) + "\n",
@@ -149,6 +184,7 @@ def run_setup(
     project: str | None = None,
     credential: str | None = None,
     keep_stub: bool = False,
+    preserve_models: bool = False,
     skip_verify: bool = False,
     yes: bool = False,
 ) -> dict[str, Any]:
@@ -278,7 +314,7 @@ def run_setup(
         # Do not save a model that cannot answer. The error names the fix.
         raise RuntimeError(verification)
 
-    _write_models(root, config, keep_stub)
+    _write_models(root, config, keep_stub, preserve_models=preserve_models)
     return {
         "provider": provider,
         "config": config,

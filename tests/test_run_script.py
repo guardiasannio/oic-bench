@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import run
 
@@ -29,6 +33,57 @@ class RunScriptTests(unittest.TestCase):
         self.assertEqual(run._provider("3"), "openai-compatible")
         self.assertEqual(run._provider("4"), "ollama")
         self.assertIsNone(run._provider("unknown"))
+
+    def test_read_use_case_returns_the_saved_paragraph(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "USE_CASE.md").write_text(
+                "# Use case\n\n"
+                "A car emits telemetry; decide the next action.\n\n"
+                "The frozen bed for this use case lives in `data/cases/`.\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                run._read_use_case(root),
+                "A car emits telemetry; decide the next action.",
+            )
+            self.assertEqual(run._read_use_case(root / "missing"), "")
+
+    def test_workspace_env_is_loaded_without_overriding_the_shell(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env").write_text(
+                "CURVEBENDER_API_KEY=saved-key\nWATSONX_PROJECT_ID=saved-project\n",
+                encoding="utf-8",
+            )
+            with mock.patch.dict(
+                os.environ, {"CURVEBENDER_API_KEY": "shell-key"}, clear=False
+            ):
+                os.environ.pop("WATSONX_PROJECT_ID", None)
+                run._load_workspace_env(root)
+                self.assertEqual(os.environ["CURVEBENDER_API_KEY"], "shell-key")
+                self.assertEqual(os.environ["WATSONX_PROJECT_ID"], "saved-project")
+
+    def test_provider_from_saved_config(self) -> None:
+        self.assertEqual(
+            run._provider_from_config(
+                {"backend": "openai_compatible", "label": "curvebend:x"}
+            ),
+            "curvebend",
+        )
+        self.assertEqual(
+            run._provider_from_config(
+                {"backend": "openai_compatible", "label": "openai-compatible:x"}
+            ),
+            "openai-compatible",
+        )
+        self.assertEqual(
+            run._provider_from_config({"backend": "watsonx"}), "watsonx"
+        )
+        self.assertEqual(
+            run._provider_from_config({"backend": "ollama"}), "ollama"
+        )
+        self.assertEqual(run._provider_from_config(None), "")
 
 
 if __name__ == "__main__":

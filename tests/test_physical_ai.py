@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from oic_bench.bed import answer_key, load_cases, load_policy, validate_bed
+from oic_bench.topologies import RUNNERS, TOPOLOGIES
 
 DATA = Path(__file__).resolve().parent.parent / "examples" / "use-cases" / "physical-ai"
 
@@ -77,6 +78,11 @@ class PhysicalAIUseCaseTests(unittest.TestCase):
         key = answer_key([case], policy)
         self.assertEqual(key["agreement_rate"], 1.0)
         self.assertEqual(key["cases"]["metric-case"]["decision"], "escalate")
+
+    def test_the_nine_topologies_are_registered(self) -> None:
+        self.assertEqual(len(TOPOLOGIES), 9)
+        for name in TOPOLOGIES:
+            self.assertIn(name, RUNNERS)
 
     def test_the_non_agricultural_actions_are_present(self) -> None:
         policy = load_policy(DATA)

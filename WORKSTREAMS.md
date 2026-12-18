@@ -44,12 +44,12 @@ same declared token budget; truncation is flagged.
 oic-bench run ws3 --model <model>
 ```
 
-Seven topologies (`single_call`, `react`, `plan_execute`, `supervisor`, `verifier`,
-`fixed_pipeline`, `reflexion`) on the best WS2 context. Outputs: seven run directories per
-model.
+Nine topologies (`single_call`, `react`, `plan_execute`, `supervisor`, `verifier`,
+`fixed_pipeline`, `reflexion`, `tree_of_thoughts`, `state_machine`) on the best WS2 context.
+Outputs: nine run directories per model.
 
-Acceptance: all seven topologies present; verifier failures are fail-open on unparseable
-verdicts and labelled; multi-call token totals are reported.
+Acceptance: all nine topologies present; verifier failures are fail-open on unparseable
+verdicts and labelled; multi-call token and step totals are reported.
 
 ## WS4 — Model sweep
 

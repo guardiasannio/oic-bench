@@ -20,7 +20,7 @@ python3 -m pip install -e .          # or just run `python3 -m oic_bench.cli`
 oic-bench init                       # scaffold data/, results/, reports/, prereg/
 oic-bench bed build                  # validate cases, graph, wiki, rules reference
 oic-bench bed test                   # as-of rule, permitted views, token budget
-oic-bench all --yes                  # ws2 -> ws4, ablation, placebo, score, report
+oic-bench all --yes                  # WS1 -> WS2 -> WS3 -> WS4, ablation, placebo, score, report
 open reports/report.html
 ```
 
@@ -37,10 +37,12 @@ command is flag-driven and scriptable. Use `--workspace PATH` to keep runs out o
 ### Real models
 
 ```bash
+oic-bench setup                      # asks for the use case, provider and credential, then verifies
 oic-bench models list
 oic-bench models add --local ollama:llama3.1
 oic-bench models add --watsonx --key-env WATSONX_APIKEY --project <project-id>
 oic-bench models add --openai-compatible https://example.invalid/v1 --key-env OPENAI_API_KEY
+oic-bench all --yes --full           # every context x topology x model
 ```
 
 The harness reads credentials only from environment variables or a gitignored `.env`. The cost cap
@@ -53,6 +55,11 @@ oic-bench run ws2 --cap-usd 2 --repeats 2
 Remote backends use `urllib` from the standard library. The demo, the tests and the example report
 never make a network call.
 
+`oic-bench bed generate --description "..."` asks the configured model to write the bed, then
+validates it: five or more cases, the four adversarial types, the action vocabulary, and agreement
+between the two key engines. It refuses a bed whose policy collapses every case to one decision. A
+small local model may need several attempts; use a strong model for a first draft and review it.
+
 ## What is in the box
 
 - **Frozen bed** — five synthetic agriculture cases with evidence records (`id`, `kind`,
@@ -64,16 +71,18 @@ never make a network call.
   with a deterministic ~4 chars/token estimate and a declared truncation marker.
 - **Double answer key** — a deterministic rules engine writes gold; a second blind engine sees only
   the policy. Agreement is reported and the key stays `PROVISIONAL` until an expert signs it.
-- **Seven topologies** — `single_call`, `react`, `plan_execute`, `supervisor`, `verifier`,
-  `fixed_pipeline`, `reflexion`. A verifier's unparseable verdict is fail-open, consistently.
+- **Nine topologies** — `single_call`, `react`, `plan_execute`, `supervisor`, `verifier`,
+  `fixed_pipeline`, `reflexion`, `tree_of_thoughts`, `state_machine`. A verifier's unparseable
+  verdict is fail-open, consistently.
 - **Honest baselines** — `always_no_intervention`, `always_escalate`, `always_intervene`, and the
   deterministic rules engine declared as a **circular design premise**.
 - **Artifacts** — CSV per case and manifest JSON per run (model, cost, fingerprint over bed+code,
   git commit, timestamp). Failed and capped runs are kept.
 - **Statistics** — exact two-tailed McNemar on correct-only discordant pairs; key-sensitivity
   rescoring under perturbed gold keys, with a statement about whether the ranking survives.
-- **Report** — one offline HTML file: executive brief, interactive explorer, where the advantage
-  lives, full model × topology table with coverage, cost/latency, and the mandatory caveats.
+- **Report** — one offline HTML file: executive brief, Workstreams WS1–WS4, ingestion effort,
+  interactive explorer, where the advantage lives, full model × topology table with coverage,
+  cost/latency/steps, and the mandatory caveats.
 
 ## Philosophy
 
@@ -128,6 +137,16 @@ and the report format; it is **not** a finding about a real model. The gold key 
 rules baseline is circular by construction. Safe is not correct. Reproducibility is not robustness.
 If a number is missing, the report says `not measured`, never zero.
 
+## What this is not
+
+- It is not the full study. One worked example is committed (Physical AI, six cases, one local
+  model); WS2 is measured, WS3 is partial, WS4 is not run.
+- It is not the IBM stack. There is no watsonx.data, OpenRAG or Orchestrate integration; the remote
+  backends are plain HTTP.
+- It is not an expert-signed key. The gold stays `PROVISIONAL` until a domain expert signs it.
+- It is not a benchmark with statistical power. Six cases and one model show the machinery and a
+  direction, not a conclusion.
+
 ## Use cases
 
 - **Agriculture (bundled demo):** `data/cases/` and `data/policy.json`.
@@ -139,6 +158,13 @@ If a number is missing, the report says `not measured`, never zero.
 Source repository, factory, run and pull request: [`docs/PROVENANCE.md`](docs/PROVENANCE.md).
 Review comments belong on **this** repository, on PR #2 and issue #1 — not on another project's
 review thread.
+
+## A thank-you
+
+This repository is a small thank-you to the OIC team at the end of 2026. Read
+[`THANK-YOU.md`](THANK-YOU.md). The worked example is
+[`examples/use-cases/physical-ai/report.html`](examples/use-cases/physical-ai/report.html): six
+cases, one local model, WS2 measured and WS3 partial. The key stays provisional.
 
 ## License
 

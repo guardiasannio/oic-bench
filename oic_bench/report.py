@@ -81,7 +81,7 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
                 "title": "Topology is a second, smaller lever",
                 "body": (
                     f"On the best WS2 context, {best_top[0]} had the highest correct rate "
-                    f"({_fmt_rate(best_top[1])}) among the seven topologies. A tie is a tie; "
+                    f"({_fmt_rate(best_top[1])}) among the nine topologies. A tie is a tie; "
                     "do not read a winner from a deterministic stub."
                 ),
             }
@@ -200,6 +200,12 @@ def _run_table(entries: list[dict[str, Any]]) -> str:
     )
 
 
+def _fmt_steps(value: Any) -> str:
+    if value is None:
+        return "not measured"
+    return f"{float(value):.2f}"
+
+
 def _cost_table(entries: list[dict[str, Any]]) -> str:
     rows = []
     for entry in entries:
@@ -209,6 +215,7 @@ def _cost_table(entries: list[dict[str, Any]]) -> str:
             f"<td>{html.escape(str(entry.get('context')))}</td>"
             f"<td>{html.escape(str(entry.get('topology')))}</td>"
             f"<td>{float(entry.get('tokens_in_mean') or 0):.0f} / {float(entry.get('tokens_out_mean') or 0):.0f}</td>"
+            f"<td>{_fmt_steps(entry.get('steps_mean'))}</td>"
             f"<td>{_fmt_ms(entry.get('latency_median_ms'))}</td>"
             f"<td>{_fmt_ms(entry.get('latency_p95_ms'))}</td>"
             f"<td>{_fmt_money(entry.get('cost_usd'))}</td>"
@@ -217,7 +224,7 @@ def _cost_table(entries: list[dict[str, Any]]) -> str:
     return (
         "<div class=\"table-wrap\"><table><thead><tr>"
         "<th>Model</th><th>Context</th><th>Topology</th><th>Tokens in / out per case</th>"
-        "<th>Median latency</th><th>p95 latency</th><th>USD per run</th>"
+        "<th>Steps / case</th><th>Median latency</th><th>p95 latency</th><th>USD per run</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
     )
 
@@ -338,18 +345,46 @@ def render_html(summary: dict[str, Any]) -> str:
         else "not run"
     )
     ws3_runs = phase_counts.get("ws3", 0) + phase_counts.get("full", 0)
+    ws2_runs = phase_counts.get("ws2", 0)
+    ws2_status = "measured 4/4" if ws2_runs >= 4 else (f"partial {ws2_runs}/4" if ws2_runs else "not run")
+    ws3_status = "measured 9/9" if ws3_runs >= 9 else (f"partial {ws3_runs}/9" if ws3_runs else "not run")
+    ws4_status = "measured" if phase_counts.get("ws4") else "not run"
     ws_html = (
         "<table><thead><tr><th>Workstream</th><th>What it is</th><th>Runs</th><th>Status</th></tr></thead><tbody>"
         f"<tr><td><strong>WS1</strong></td><td>Frozen bed: cases, policy, as-of, double key, view checks</td>"
         f"<td>{1 if ws1 else 0}</td><td>{ws1_status} — {ws1_detail}</td></tr>"
         f"<tr><td><strong>WS2</strong></td><td>Four contexts × selected models, single_call</td>"
-        f"<td>{phase_counts.get('ws2', 0)}</td><td>{'measured' if phase_counts.get('ws2') else 'not run'}</td></tr>"
-        f"<tr><td><strong>WS3</strong></td><td>Seven topologies on the best WS2 context (or the full matrix)</td>"
-        f"<td>{ws3_runs}</td><td>{'measured' if ws3_runs else 'not run'}</td></tr>"
+        f"<td>{ws2_runs}</td><td>{ws2_status}</td></tr>"
+        f"<tr><td><strong>WS3</strong></td><td>Nine topologies on the best WS2 context (or the full matrix)</td>"
+        f"<td>{ws3_runs}</td><td>{ws3_status}</td></tr>"
         f"<tr><td><strong>WS4</strong></td><td>Every configured model on the best context</td>"
-        f"<td>{phase_counts.get('ws4', 0)}</td><td>{'measured' if phase_counts.get('ws4') else 'not run'}</td></tr>"
+        f"<td>{phase_counts.get('ws4', 0)}</td><td>{ws4_status}</td></tr>"
         "</tbody></table>"
     )
+
+    ingestion = summary.get("ingestion") or {}
+    ing_summary = ingestion.get("summary") if isinstance(ingestion, dict) else None
+    if ing_summary:
+        ing_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(name)}</td>"
+            f"<td>{float(values.get('mean_ms') or 0):.3f}</td>"
+            f"<td>{float(values.get('mean_bytes') or 0):.0f}</td>"
+            f"<td>{float(values.get('mean_tokens') or 0):.0f}</td>"
+            f"<td>{float(values.get('mean_records') or 0):.1f}</td>"
+            "</tr>"
+            for name, values in ing_summary.items()
+        )
+        ing_html = (
+            "<table><thead><tr><th>Representation</th><th>Build ms / case</th>"
+            "<th>Bytes / case</th><th>Tokens / case</th><th>Records / case</th></tr></thead><tbody>"
+            + ing_rows
+            + "</tbody></table>"
+            "<p class=\"small muted\">Ingestion effort is the time and size to build the representation, "
+            "measured on this machine. It is not a human curation cost.</p>"
+        )
+    else:
+        ing_html = "<p>not measured</p>"
 
     generated = html.escape(str(summary.get("generated_at", utc_now_iso())))
     total_runs = len(runs)
@@ -452,7 +487,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 <header>
   <div>
     <h1>oic-bench</h1>
-    <p class="lede">Does context engineering improve agent decisions when model and prompt are fixed? One frozen bed, four representations, seven topologies, three metrics.</p>
+    <p class="lede">Does context engineering improve agent decisions when model and prompt are fixed? One frozen bed, four representations, nine topologies, three run metrics.</p>
   </div>
   <div class="badges">
     <span class="badge provisional">KEY: PROVISIONAL</span>
@@ -471,6 +506,9 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 
 <h2>Workstreams</h2>
 <div class="card">{ws_html}</div>
+
+<h2>Ingestion effort</h2>
+<div class="card">{ing_html}</div>
 
 <h2>Results explorer</h2>
 <div class="controls">

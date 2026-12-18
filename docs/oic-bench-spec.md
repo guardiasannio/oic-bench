@@ -37,7 +37,8 @@ missed escalation).
    representation's view, cumulative token budget), `plan_execute`, `supervisor` (3 specialists +
    synthesis), `verifier` (independent contract check, fail-open on unparseable verdicts),
    `fixed_pipeline` (3 fixed stages), `reflexion` (verify, retry once with the rejection reason,
-   then escalate).
+   then escalate), `tree_of_thoughts` (three branches + synthesis), `state_machine`
+   (extract -> check -> decide).
 6. **HONEST BASELINES** always reported next to results: `always_no_intervention`,
    `always_escalate` (maxes "safe" — proves safe alone is useless), `always_intervene`, and the
    deterministic rules engine as a declared DESIGN PREMISE (circular by construction: key and

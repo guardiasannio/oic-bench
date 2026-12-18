@@ -537,6 +537,7 @@ def run_ws1(workspace: Path) -> dict[str, Any]:
         "identical_repeats": "not measured",
         "key_status": build.get("key_status", "PROVISIONAL"),
         "agreement_rate": build.get("agreement_rate"),
+        "ingestion": build.get("ingestion"),
         "checks_passed": test.get("passed"),
         "checks_total": test.get("total"),
         "problems": list(build.get("problems", [])) + list(test.get("problems", [])),

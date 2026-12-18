@@ -137,6 +137,9 @@ def _run_entry(manifest: dict[str, Any], rows: list[dict[str, Any]], total_cases
         "repeats": manifest.get("repeats"),
         "identical_repeats": manifest.get("identical_repeats", "not measured"),
         "escalations": sum(1 for decision in decisions if decision == manifest.get("escalation_action", "escalate")),
+        "steps_mean": (
+            sum(_number(row.get("model_calls")) for row in rows) / len(rows) if rows else None
+        ),
     }
 
 
@@ -320,6 +323,8 @@ def summarize(workspace: Path) -> dict[str, Any]:
     ranked_after = _context_ranking(entries, "correct_rate_perturbed")
     survives = bool(ranked_before) and bool(ranked_after) and ranked_before[0][0] == ranked_after[0][0]
 
+    ingestion_path = data_dir / "derived" / "ingestion.json"
+    ingestion = read_json(ingestion_path) if ingestion_path.is_file() else None
     declared_actions = _actions(policy.get("actions"))
     summary = {
         "generated_at": utc_now_iso(),
@@ -332,6 +337,7 @@ def summarize(workspace: Path) -> dict[str, Any]:
         "key_note": "Gold is provisional until a domain expert signs it.",
         "coverage": {"total_cases": len(cases)},
         "ws1": ws1_manifest,
+        "ingestion": ingestion,
         "runs": entries,
         "baselines": baselines,
         "mcnemar": mcnemar,

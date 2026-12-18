@@ -25,6 +25,8 @@ TOPOLOGIES = (
     "verifier",
     "fixed_pipeline",
     "reflexion",
+    "tree_of_thoughts",
+    "state_machine",
 )
 
 # The demo bed uses these three. A different domain declares its own
@@ -374,6 +376,90 @@ def run_reflexion(
     return totals.finish(answer["decision"], answer["rule"], notes)
 
 
+def run_tree_of_thoughts(
+    backend: Any, view: View, question: str, policy: dict[str, Any]
+) -> TopologyResult:
+    totals = _Totals()
+    branches: list[str] = []
+    for index in range(3):
+        result = _call(
+            backend,
+            _prompt(
+                view,
+                question,
+                policy,
+                f"Branch {index + 1} of 3: propose one decision and the evidence for it. "
+                "Do not finalize yet.",
+            ),
+        )
+        totals.add(result)
+        branches.append(result.text.strip())
+    synthesis = _call(
+        backend,
+        _prompt(
+            view,
+            question,
+            policy,
+            "Three branches:\n\n"
+            + "\n\n".join(branches)
+            + "\n\nChoose the best-supported branch and answer.",
+        ),
+    )
+    totals.add(synthesis)
+    answer = parse_answer(synthesis.text, _actions(policy)) or {
+        "decision": _escalation(policy),
+        "rule": "R-UNPARSEABLE",
+    }
+    return totals.finish(
+        answer["decision"], answer["rule"], ["tree_of_thoughts: 3 branches + synthesis"]
+    )
+
+
+def run_state_machine(
+    backend: Any, view: View, question: str, policy: dict[str, Any]
+) -> TopologyResult:
+    totals = _Totals()
+    extract = _call(
+        backend,
+        _prompt(
+            view,
+            question,
+            policy,
+            "STATE EXTRACT: list the decision-relevant facts and the evidence status "
+            "(current, missing, stale, conflicting). Plain text, brief.",
+        ),
+    )
+    totals.add(extract)
+    check = _call(
+        backend,
+        _prompt(
+            view,
+            question,
+            policy,
+            "STATE CHECK: apply the policy to these facts and name the rule that decides.\n\n"
+            + extract.text,
+        ),
+    )
+    totals.add(check)
+    decide = _call(
+        backend,
+        _prompt(
+            view,
+            question,
+            policy,
+            "STATE DECIDE: format the final answer from the checked rule.\n\n" + check.text,
+        ),
+    )
+    totals.add(decide)
+    answer = parse_answer(decide.text, _actions(policy)) or {
+        "decision": _escalation(policy),
+        "rule": "R-UNPARSEABLE",
+    }
+    return totals.finish(
+        answer["decision"], answer["rule"], ["state_machine: extract -> check -> decide"]
+    )
+
+
 RUNNERS = {
     "single_call": run_single_call,
     "react": run_react,
@@ -382,6 +468,8 @@ RUNNERS = {
     "verifier": run_verifier,
     "fixed_pipeline": run_fixed_pipeline,
     "reflexion": run_reflexion,
+    "tree_of_thoughts": run_tree_of_thoughts,
+    "state_machine": run_state_machine,
 }
 
 

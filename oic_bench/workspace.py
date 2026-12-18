@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,12 @@ from .bed import (
     load_policy,
     validate_bed,
 )
-from .representations import REPRESENTATIONS, TOKEN_BUDGET, build_all
+from .representations import (
+    REPRESENTATIONS,
+    TOKEN_BUDGET,
+    build_all,
+    build_representation,
+)
 from .util import write_json, write_text
 
 ENV_EXAMPLE = """# Copy to .env (gitignored) and fill only the variables you need.
@@ -107,13 +113,39 @@ def bed_build(workspace: Path) -> dict[str, Any]:
     )
     wiki_parts = []
     graph_parts = []
+    ingestion: dict[str, Any] = {"cases": {}, "summary": {}}
+    times: dict[str, list[float]] = {name: [] for name in REPRESENTATIONS}
     for case in cases:
         visible = eligible_records(case.get("records", []), case.get("decision_at"))
-        views = build_all(case, policy, visible)
+        per_case: dict[str, Any] = {}
+        views = {}
+        for name in REPRESENTATIONS:
+            started = time.perf_counter()
+            view = build_representation(name, case, policy, visible)
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            views[name] = view
+            times[name].append(elapsed_ms)
+            per_case[name] = {
+                "ms": round(elapsed_ms, 3),
+                "bytes": len(view.text),
+                "tokens": view.token_estimate,
+                "records": len(view.included_record_ids),
+                "truncated": view.truncated,
+            }
+        ingestion["cases"][str(case["id"])] = per_case
         wiki_parts.append(views["C_wiki"].text)
         graph_parts.append(views["D_graph"].text)
+    for name in REPRESENTATIONS:
+        per = [ingestion["cases"][str(case["id"])][name] for case in cases]
+        ingestion["summary"][name] = {
+            "mean_ms": round(sum(item["ms"] for item in per) / len(per), 3) if per else 0.0,
+            "mean_bytes": round(sum(item["bytes"] for item in per) / len(per), 1) if per else 0.0,
+            "mean_tokens": round(sum(item["tokens"] for item in per) / len(per), 1) if per else 0.0,
+            "mean_records": round(sum(item["records"] for item in per) / len(per), 1) if per else 0.0,
+        }
     write_text(paths["derived"] / "wiki.md", "\n\n---\n\n".join(wiki_parts) + "\n")
     write_text(paths["derived"] / "graph.txt", "\n\n---\n\n".join(graph_parts) + "\n")
+    write_json(paths["derived"] / "ingestion.json", ingestion)
     write_json(paths["derived"] / "validation.json", validation)
     return {
         "ok": True,
@@ -122,6 +154,7 @@ def bed_build(workspace: Path) -> dict[str, Any]:
         "key_status": key["status"],
         "agreement_rate": key["agreement_rate"],
         "derived": str(paths["derived"]),
+        "ingestion": ingestion["summary"],
     }
 
 

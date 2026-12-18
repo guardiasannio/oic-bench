@@ -140,6 +140,35 @@ def _check(target: Path, cases: list[dict[str, Any]], policy: dict[str, Any]) ->
     decisions = {entry["decision"] for entry in key["cases"].values()}
     if len(decisions) < 2:
         return [f"the policy collapses every case to one decision: {sorted(decisions)}"]
+    rules = policy.get("rules", [])
+    actions = [str(action) for action in policy.get("actions", [])]
+    used = {str(rule.get("decision")) for rule in rules}
+    unused = [
+        action
+        for action in actions
+        if action not in used and action != str(policy.get("default_decision"))
+    ]
+    if unused:
+        return [f"actions never used by any rule: {unused}"]
+    seen_conditions: dict[str, str] = {}
+    for rule in rules:
+        condition = json.dumps(rule.get("when", {}), sort_keys=True)
+        decision = str(rule.get("decision"))
+        if condition in seen_conditions and seen_conditions[condition] != decision:
+            return [
+                f"rules {rule.get('id')} and another rule have the same conditions "
+                f"but different decisions"
+            ]
+        seen_conditions[condition] = decision
+    if not any(not rule.get("when") for rule in rules):
+        return ["the policy has no explicit default rule (an empty when)"]
+    present: set[str] = set()
+    for case in cases:
+        for record in case.get("records", []):
+            present.add(str(record.get("kind")))
+    never_present = sorted(set(policy.get("required_kinds", [])) - present)
+    if never_present:
+        return [f"required kinds never present in any case: {never_present}"]
     for case in cases:
         entry = key["cases"][str(case["id"])]
         if entry["decision"] in set(entry["forbidden"]):

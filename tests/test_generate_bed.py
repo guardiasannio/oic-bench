@@ -64,6 +64,18 @@ def _policy() -> dict:
                 },
                 "decision": "postpone",
             },
+            {
+                "id": "R-ABOVE",
+                "priority": 50,
+                "when": {
+                    "metric_above": {
+                        "kind": "wall_thickness_measurement",
+                        "field": "value",
+                        "threshold": 0.5,
+                    }
+                },
+                "decision": "inspect",
+            },
             {"id": "R-DEFAULT", "priority": 0, "when": {}, "decision": "escalate"},
         ],
     }
@@ -186,6 +198,37 @@ class GenerateBedTrapTests(unittest.TestCase):
                 }[trap]
                 self.assertIn(case_id, message)
                 self.assertIn(cases[case_id]["id"], message)
+
+    def test_an_action_never_used_by_a_rule_is_rejected(self) -> None:
+        policy = copy.deepcopy(_policy())
+        policy["rules"] = [rule for rule in policy["rules"] if rule["id"] != "R-ABOVE"]
+        problems = _problems(policy, _cases())
+        self.assertTrue(any("inspect" in problem for problem in problems))
+
+    def test_a_required_kind_never_present_is_rejected(self) -> None:
+        policy = copy.deepcopy(_policy())
+        policy["required_kinds"].append("certificate")
+        problems = _problems(policy, _cases())
+        self.assertTrue(any("certificate" in problem for problem in problems))
+
+    def test_two_rules_with_the_same_conditions_and_different_decisions_are_rejected(self) -> None:
+        policy = copy.deepcopy(_policy())
+        policy["rules"].append(
+            {
+                "id": "R-CONTRADICTION",
+                "priority": 45,
+                "when": {
+                    "metric_above": {
+                        "kind": "wall_thickness_measurement",
+                        "field": "value",
+                        "threshold": 0.5,
+                    }
+                },
+                "decision": "postpone",
+            }
+        )
+        problems = _problems(policy, _cases())
+        self.assertTrue(any("same conditions" in problem for problem in problems))
 
     def test_demo_bed_still_passes_the_generation_check(self) -> None:
         data = ROOT / "data"

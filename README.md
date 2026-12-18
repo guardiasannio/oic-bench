@@ -13,7 +13,33 @@ does and does not support.
 - The bundled demo uses a deterministic `stub` backend. It is **plumbing, not evidence about a
   model**; the report labels it everywhere.
 
-## Quickstart
+## For the OIC team — one script, three answers
+
+You need Python 3.10+ and one model endpoint. You do **not** need OpenFabriq, our repository rules,
+our wiki, our CI or any internal tooling. Those are how this repository was built, not how you use
+it.
+
+```bash
+python3 run.py
+```
+
+It asks for three things:
+
+1. the use case in one paragraph;
+2. the provider and API key — IBM CurveBend / OpenAI-compatible, IBM watsonx, or local Ollama;
+3. the model id.
+
+Then it builds the frozen bed, runs **WS1–WS4**, writes `reports/report.html`, and prints three
+results: the best context with its correct rate, the cost in dollars and tokens, and the report
+path.
+
+The credential is read with `getpass` and written only to a gitignored `.env` (mode 0600). It is
+never printed, logged or committed.
+
+If the model cannot produce a valid bed from the description, the script stops and says why; put
+`data/cases/*.json` and `data/policy.json` in place and rerun, or use a stronger model.
+
+## Quickstart (contributors)
 
 ```bash
 python3 -m pip install -e .          # or just run `python3 -m oic_bench.cli`
@@ -139,8 +165,9 @@ If a number is missing, the report says `not measured`, never zero.
 
 ## What this is not
 
-- It is not the full study. One worked example is committed (Physical AI, six cases, one local
-  model); WS2 is measured, WS3 is partial, WS4 is not run.
+- It is not the full study. One worked example is committed (Physical AI: seven cases in the bed,
+  one local model; the committed report is an earlier six-case run). WS2 is measured, WS3 is
+  partial, WS4 is not run.
 - It is not the IBM stack. There is no watsonx.data, OpenRAG or Orchestrate integration; the remote
   backends are plain HTTP.
 - It is not an expert-signed key. The gold stays `PROVISIONAL` until a domain expert signs it.

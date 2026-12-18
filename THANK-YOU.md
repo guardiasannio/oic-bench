@@ -10,19 +10,18 @@ support.
 
 It is deliberately small and reproducible: Python 3.10+, standard library, no build, no network in
 the demo. It ships with one worked example — Physical AI, part substitution in kit assembly — and
-with the limits of a first run: six cases, one local model, WS2 measured, WS3 partial, key
-PROVISIONAL.
+with the limits of a first run: seven cases in the bed, one local model, WS2 measured, WS3
+partial, key PROVISIONAL. The committed report is an earlier six-case run.
 
 If you try one thing:
 
 ```bash
-python3 -m oic_bench.cli init
-python3 -m oic_bench.cli all --yes
-open reports/report.html
+python3 run.py
 ```
 
-If you have a model you trust, `oic-bench setup` asks for it, verifies it, and keeps the credential
-in a gitignored `.env`.
+It asks for the use case, the provider and key, and the model; then it builds WS1–WS4 and writes
+`reports/report.html`. You do not need our infrastructure: Python 3.10+ and one model endpoint are
+enough. The credential is read with `getpass` and kept in a gitignored `.env`.
 
 The four representations are the ones in the sponsor readout: raw source, curated, LLM wiki and
 knowledge graph. The workstreams are the study's: WS1 bed, WS2 context, WS3 topology, WS4 model

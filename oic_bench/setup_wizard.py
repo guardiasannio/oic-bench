@@ -139,6 +139,7 @@ def run_setup(
     url: str | None = None,
     key_env: str | None = None,
     project: str | None = None,
+    credential: str | None = None,
     keep_stub: bool = False,
     skip_verify: bool = False,
     yes: bool = False,
@@ -193,7 +194,9 @@ def run_setup(
             if yes
             else _ask("watsonx URL", "https://us-south.ml.cloud.ibm.com")
         )
-        if not os.environ.get(key_env) and not yes:
+        if credential:
+            _write_env(root, key_env, credential)
+        elif not os.environ.get(key_env) and not yes:
             secret = _ask_secret(key_env)
             if secret:
                 _write_env(root, key_env, secret)
@@ -221,7 +224,9 @@ def run_setup(
                 raise ValueError("--model is required with --yes for openai-compatible")
             model = _ask("Model id")
         key_env = key_env or ("OPENAI_API_KEY" if yes else _ask("Credential variable name", "OPENAI_API_KEY"))
-        if not os.environ.get(key_env) and not yes:
+        if credential:
+            _write_env(root, key_env, credential)
+        elif not os.environ.get(key_env) and not yes:
             secret = _ask_secret(key_env)
             if secret:
                 _write_env(root, key_env, secret)

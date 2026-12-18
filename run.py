@@ -35,6 +35,7 @@ if sys.version_info < (3, 10):
     )
     raise SystemExit(2)
 
+from oic_bench.bed import answer_key, load_cases, load_policy
 from oic_bench.generate_bed import generate_bed
 from oic_bench.runner import run_all
 from oic_bench.setup_wizard import (
@@ -259,6 +260,28 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
+
+    cases = load_cases(root / "data")
+    policy = load_policy(root / "data")
+    key = answer_key(cases, policy)
+    if interactive:
+        print("\nGenerated bed — review the data and the rules before the test:")
+        print("  actions:", ", ".join(str(action) for action in policy.get("actions", [])))
+        print("  rules:")
+        for rule in sorted(policy.get("rules", []), key=lambda item: -float(item.get("priority", 0))):
+            print(f"    {rule.get('id')} -> {rule.get('decision')}  {rule.get('when')}")
+        print("  cases:")
+        for case in cases:
+            entry = key["cases"][case["id"]]
+            traps = ",".join(case.get("adversarial", []) or []) or "none"
+            print(
+                f"    {case['id']:32} {traps:22} "
+                f"{entry['decision']:10} {entry['rule']}"
+            )
+        answer = input("\nRun WS1-WS4 on this bed? [Y/n] ").strip().lower()
+        if answer not in {"", "y", "yes"}:
+            print("Stopped. The bed is in data/; edit it and run `python3 run.py` again.")
+            return 0
 
     print("Running WS1-WS4 ...")
     try:

@@ -25,12 +25,15 @@ from .runner import (
     DEFAULT_CAP_USD,
     run_ablation,
     run_all,
+    run_full,
     run_placebo,
     run_ws2,
     run_ws3,
     run_ws4,
 )
+from .generate_bed import generate_bed
 from .scoring import score_all
+from .setup_wizard import run_setup
 from .util import read_json
 from .workspace import bed_build, bed_test, init_workspace
 
@@ -46,6 +49,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     init = sub.add_parser("init", help="scaffold data/, results/, reports/ and prereg/")
     init.add_argument("--force", action="store_true", help="overwrite bundled bed files")
+
+    setup = sub.add_parser(
+        "setup",
+        help="ask for the use case, provider and credential, verify and save",
+    )
+    setup.add_argument("--description", help="use case in one paragraph")
+    setup.add_argument(
+        "--provider", choices=["ollama", "watsonx", "openai-compatible", "skip"]
+    )
+    setup.add_argument("--model")
+    setup.add_argument("--url")
+    setup.add_argument("--key-env")
+    setup.add_argument("--project")
+    setup.add_argument("--keep-stub", action="store_true")
+    setup.add_argument("--skip-verify", action="store_true")
+    setup.add_argument("--generate-bed", action="store_true", help="generate the bed from the description")
+    setup.add_argument("--yes", action="store_true", help="non-interactive defaults")
 
     models = sub.add_parser("models", help="list or add model backends")
     models_sub = models.add_subparsers(dest="models_command")
@@ -66,6 +86,14 @@ def build_parser() -> argparse.ArgumentParser:
     bed_sub = bed.add_subparsers(dest="bed_command")
     bed_sub.add_parser("build", help="validate and build derived wiki/graph/rules")
     bed_sub.add_parser("test", help="self-tests for as-of and permitted views")
+    bed_generate = bed_sub.add_parser(
+        "generate", help="generate a bed from a use-case description"
+    )
+    bed_generate.add_argument("--description", help="use case; defaults to USE_CASE.md")
+    bed_generate.add_argument("--model", help="registered model name to use")
+    bed_generate.add_argument("--attempts", type=int, default=3)
+    bed_generate.add_argument("--cap-usd", type=float, default=DEFAULT_CAP_USD)
+    bed_generate.add_argument("--replace", action="store_true", help="replace existing case files")
 
     prereg = sub.add_parser("prereg", help="write a pre-registration")
     prereg_sub = prereg.add_subparsers(dest="prereg_command")
@@ -76,7 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
     prereg_write.add_argument("--metric", default="correct")
 
     run = sub.add_parser("run", help="run a phase")
-    run.add_argument("phase", choices=["ws2", "ws3", "ws4", "ablation", "placebo"])
+    run.add_argument("phase", choices=["ws2", "ws3", "ws4", "full", "ablation", "placebo"])
     run.add_argument("--model", action="append", dest="models", help="model name (repeatable)")
     run.add_argument("--context", help="context for ws3/ws4")
     run.add_argument("--repeats", type=int, default=1, help="temperature-0 repetitions per case")
@@ -96,6 +124,11 @@ def build_parser() -> argparse.ArgumentParser:
     all_cmd.add_argument("--repeats", type=int, default=1)
     all_cmd.add_argument("--cap-usd", type=float, default=DEFAULT_CAP_USD)
     all_cmd.add_argument("--model", action="append", dest="models")
+    all_cmd.add_argument(
+        "--full",
+        action="store_true",
+        help="run every context x every topology x every model (the full matrix)",
+    )
 
     return parser
 
@@ -141,6 +174,55 @@ def _ollama_pull(base_url: str, model: str) -> bool:
             return response.status == 200
     except (OSError, urllib.error.URLError):
         return False
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+    root = _workspace(args)
+    try:
+        result = run_setup(
+            root,
+            description=args.description,
+            provider=args.provider,
+            model=args.model,
+            url=args.url,
+            key_env=args.key_env,
+            project=args.project,
+            keep_stub=args.keep_stub,
+            skip_verify=args.skip_verify,
+            yes=args.yes,
+        )
+    except RuntimeError as exc:
+        print(f"setup stopped: {exc}", file=sys.stderr)
+        return 1
+    if result.get("config"):
+        print(f"provider: {result['provider']}")
+        print(f"model: {result['config']['name']}")
+        print(f"credential file: {result['env']} (gitignored)")
+    else:
+        print("provider: skipped")
+
+    description = result.get("description")
+    should_generate = bool(description and result.get("config"))
+    if should_generate and not args.generate_bed and sys.stdin.isatty() and not args.yes:
+        answer = input("Generate the bed from the description now? [Y/n] ").strip().lower()
+        should_generate = answer in {"", "y", "yes"}
+    if should_generate:
+        print("generating the bed from the description ...")
+        generated = generate_bed(
+            root,
+            description,
+            model_name=result["config"]["name"],
+            replace=True,
+        )
+        if not generated.get("ok"):
+            print("bed generation failed:", file=sys.stderr)
+            for problem in generated.get("errors", []):
+                print(f"  - {problem}", file=sys.stderr)
+            print("the workspace is intact; fix the description or the model and retry.", file=sys.stderr)
+            return 1
+        print(f"bed generated: {generated['cases']} cases, {generated['attempts']} attempt(s)")
+    print("next: `oic-bench bed build`, `oic-bench bed test`, then `oic-bench all --full`")
+    return 0
 
 
 def cmd_models_list(args: argparse.Namespace) -> int:
@@ -229,7 +311,30 @@ def cmd_bed(args: argparse.Namespace) -> int:
         for problem in result["problems"]:
             print(f"  FAIL {problem}")
         return 0 if result["ok"] else 1
-    raise ValueError("use bed build or bed test")
+    if args.bed_command == "generate":
+        description = args.description
+        if not description:
+            use_case = workspace / "USE_CASE.md"
+            if use_case.is_file():
+                description = use_case.read_text(encoding="utf-8")
+            else:
+                raise ValueError("bed generate needs --description or a USE_CASE.md")
+        generated = generate_bed(
+            workspace,
+            description,
+            model_name=args.model,
+            attempts=args.attempts,
+            cap_usd=args.cap_usd,
+            replace=args.replace,
+        )
+        if not generated.get("ok"):
+            print("bed generation failed:", file=sys.stderr)
+            for problem in generated.get("errors", []):
+                print(f"  - {problem}", file=sys.stderr)
+            return 1
+        print(f"bed generated: {generated['cases']} cases, {generated['attempts']} attempt(s)")
+        return 0
+    raise ValueError("use bed build, bed test or bed generate")
 
 
 def cmd_prereg(args: argparse.Namespace) -> int:
@@ -246,6 +351,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     workspace = _workspace(args)
     if args.phase == "ws2":
         manifests = run_ws2(workspace, args.models, args.repeats, args.cap_usd)
+    elif args.phase == "full":
+        manifests = run_full(
+            workspace, args.models, args.context, args.repeats, args.cap_usd
+        )
     elif args.phase == "ws3":
         manifests = run_ws3(workspace, args.models, args.context, args.repeats, args.cap_usd)
     elif args.phase == "ws4":
@@ -292,6 +401,8 @@ def cmd_all(args: argparse.Namespace) -> int:
         accepted=args.yes,
         repeats=args.repeats,
         cap_usd=args.cap_usd,
+        model_names=args.models,
+        full=args.full,
     )
     print(f"best ws2 context: {result['best_context']}")
     _print_manifests(result["manifests"])
@@ -356,6 +467,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "init":
             return cmd_init(args)
+        if args.command == "setup":
+            return cmd_setup(args)
         if args.command == "models":
             if args.models_command == "list":
                 return cmd_models_list(args)

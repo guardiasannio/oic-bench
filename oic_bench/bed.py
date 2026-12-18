@@ -18,6 +18,44 @@ ADVERSARIAL_TYPES = {
     "hypothetical_question",
 }
 ALLOWED_ACTIONS = {"no_intervention", "intervene", "escalate"}
+SUPPORTED_WHEN = {
+    "hypothetical",
+    "missing_any",
+    "stale_any",
+    "conflict_any",
+    "stage_in",
+    "metric_below",
+    "metric_above",
+}
+
+
+def validate_policy(policy: dict[str, Any]) -> list[str]:
+    """Structural checks, including the condition vocabulary the engine runs."""
+    problems: list[str] = []
+    actions = {str(item) for item in policy.get("actions", [])}
+    if not actions:
+        problems.append("policy has no actions")
+    for rule in policy.get("rules", []):
+        rule_id = str(rule.get("id", "?"))
+        decision = str(rule.get("decision", ""))
+        if decision not in actions:
+            problems.append(f"rule {rule_id}: decision {decision!r} is not in actions")
+        when = rule.get("when", {})
+        if not isinstance(when, dict):
+            problems.append(f"rule {rule_id}: when must be an object")
+            continue
+        unknown = sorted(set(when) - SUPPORTED_WHEN)
+        if unknown:
+            problems.append(f"rule {rule_id}: unsupported condition(s) {unknown}")
+        for key in ("metric_below", "metric_above"):
+            if key in when:
+                cfg = when[key]
+                if not isinstance(cfg, dict) or "kind" not in cfg:
+                    problems.append(f"rule {rule_id}: {key} needs kind and threshold")
+    default = str(policy.get("default_decision", ""))
+    if actions and default and default not in actions:
+        problems.append(f"default_decision {default!r} is not in actions")
+    return problems
 HYPOTHETICAL_PATTERN = re.compile(
     r"\b(hypothetical|hypothetically|what if|what would happen|suppose|counterfactual)\b",
     re.IGNORECASE,
@@ -131,6 +169,7 @@ def validate_bed(data_dir: Path | str) -> dict[str, Any]:
     rule_ids = [rule.get("id") for rule in policy.get("rules", [])]
     if len(rule_ids) != len(set(rule_ids)):
         problems.append("policy rule ids are not unique")
+    problems.extend(validate_policy(policy))
     return {
         "ok": not problems,
         "problems": problems,

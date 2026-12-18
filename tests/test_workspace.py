@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from oic_bench.prereg import write_prereg
 from oic_bench.report import render_html
 from oic_bench.scoring import baseline_entries
-from oic_bench.bed import load_cases, load_policy
+from oic_bench.bed import load_cases, load_policy, validate_policy
 from oic_bench.util import write_json
 from oic_bench.workspace import bed_build, bed_test, init_workspace
 
@@ -28,6 +28,23 @@ class WorkspaceTests(unittest.TestCase):
             self.assertTrue((workspace / "prereg").is_dir())
             self.assertTrue((workspace / ".env.example").is_file())
             self.assertTrue((workspace / "models.json").is_file())
+
+    def test_init_without_demo_leaves_the_bed_empty(self) -> None:
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            init_workspace(workspace, demo=False)
+            self.assertFalse((workspace / "data" / "policy.json").exists())
+            self.assertEqual(list((workspace / "data" / "cases").glob("*.json")), [])
+
+    def test_policy_validation_rejects_unknown_conditions(self) -> None:
+        policy = {
+            "actions": ["substitute", "escalate"],
+            "rules": [
+                {"id": "R1", "decision": "substitute", "when": {"unknown_key": True}},
+            ],
+        }
+        problems = validate_policy(policy)
+        self.assertTrue(any("unsupported condition" in problem for problem in problems))
 
     def test_bed_build_and_self_test(self) -> None:
         with TemporaryDirectory() as tmp:

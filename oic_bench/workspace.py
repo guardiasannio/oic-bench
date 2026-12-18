@@ -48,7 +48,9 @@ def workspace_paths(workspace: Path) -> dict[str, Path]:
     }
 
 
-def init_workspace(workspace: Path, force: bool = False) -> dict[str, Path]:
+def init_workspace(
+    workspace: Path, force: bool = False, demo: bool = True
+) -> dict[str, Path]:
     workspace = workspace.resolve()
     paths = workspace_paths(workspace)
     paths["data"].mkdir(parents=True, exist_ok=True)
@@ -56,14 +58,15 @@ def init_workspace(workspace: Path, force: bool = False) -> dict[str, Path]:
     paths["results"].mkdir(parents=True, exist_ok=True)
     paths["reports"].mkdir(parents=True, exist_ok=True)
     paths["prereg"].mkdir(parents=True, exist_ok=True)
-    source = source_bed_dir()
-    policy_target = paths["policy"]
-    if force or not policy_target.is_file():
-        shutil.copyfile(source / "policy.json", policy_target)
-    for source_case in sorted((source / "cases").glob("*.json")):
-        target = paths["cases"] / source_case.name
-        if force or not target.is_file():
-            shutil.copyfile(source_case, target)
+    if demo:
+        source = source_bed_dir()
+        policy_target = paths["policy"]
+        if force or not policy_target.is_file():
+            shutil.copyfile(source / "policy.json", policy_target)
+        for source_case in sorted((source / "cases").glob("*.json")):
+            target = paths["cases"] / source_case.name
+            if force or not target.is_file():
+                shutil.copyfile(source_case, target)
     env_example = workspace / ".env.example"
     if force or not env_example.is_file():
         write_text(env_example, ENV_EXAMPLE)

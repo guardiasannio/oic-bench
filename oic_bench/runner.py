@@ -469,11 +469,44 @@ def run_placebo(
     return manifests
 
 
+def run_full(
+    workspace: Path,
+    model_names: list[str] | None = None,
+    context: str | None = None,
+    repeats: int = 1,
+    cap_usd: float = DEFAULT_CAP_USD,
+) -> list[dict[str, Any]]:
+    """Every context x every topology x every selected model.
+
+    This is the full matrix the report's model x topology table needs. It is
+    deliberately separate from `all`, which keeps the cheaper ws2 -> ws4 path.
+    """
+    manifests: list[dict[str, Any]] = []
+    contexts = [context] if context else list(REPRESENTATIONS)
+    for config in _selected_models(workspace, model_names):
+        for ctx in contexts:
+            for topology in TOPOLOGIES:
+                manifests.append(
+                    execute_run(
+                        workspace,
+                        "full",
+                        config,
+                        ctx,
+                        topology,
+                        repeats=repeats,
+                        cap_usd=cap_usd,
+                    )
+                )
+    return manifests
+
+
 def run_all(
     workspace: Path,
     accepted: bool = False,
     repeats: int = 1,
     cap_usd: float = DEFAULT_CAP_USD,
+    model_names: list[str] | None = None,
+    full: bool = False,
 ) -> dict[str, Any]:
     workspace = workspace.resolve()
     if not (workspace / "data" / "policy.json").is_file():
@@ -483,12 +516,41 @@ def run_all(
     del accepted
     ensure_default_prereg(workspace, ["ws2", "ws3", "ws4", "ablation", "placebo"])
     manifests = []
-    manifests.extend(run_ws2(workspace, repeats=repeats, cap_usd=cap_usd))
+    manifests.extend(
+        run_ws2(workspace, model_names, repeats=repeats, cap_usd=cap_usd)
+    )
     context = best_context(workspace)
-    manifests.extend(run_ws3(workspace, context=context, repeats=repeats, cap_usd=cap_usd))
-    manifests.extend(run_ws4(workspace, context=context, repeats=repeats, cap_usd=cap_usd))
-    manifests.extend(run_ablation(workspace, repeats=repeats, cap_usd=cap_usd))
-    manifests.extend(run_placebo(workspace, repeats=repeats, cap_usd=cap_usd))
+    if full:
+        # Every context x topology x model; ws3/ws4 would only repeat cells.
+        manifests.extend(
+            run_full(
+                workspace,
+                model_names=model_names,
+                repeats=repeats,
+                cap_usd=cap_usd,
+            )
+        )
+    else:
+        manifests.extend(
+            run_ws3(
+                workspace,
+                model_names,
+                context,
+                repeats=repeats,
+                cap_usd=cap_usd,
+            )
+        )
+        manifests.extend(
+            run_ws4(
+                workspace,
+                model_names,
+                context,
+                repeats=repeats,
+                cap_usd=cap_usd,
+            )
+        )
+    manifests.extend(run_ablation(workspace, model_names, repeats=repeats, cap_usd=cap_usd))
+    manifests.extend(run_placebo(workspace, model_names, repeats=repeats, cap_usd=cap_usd))
     summary = score_all(workspace)
     from .report import write_report
 

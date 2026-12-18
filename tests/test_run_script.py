@@ -27,15 +27,15 @@ class RunScriptTests(unittest.TestCase):
             resolved,
             [
                 "meta-llama/llama-3-3-70b-instruct",
-                "meta-llama/llama-3-1-8b-instruct",
+                "meta-llama/llama-3-1-8b",
             ],
         )
-        mixed = run._resolve_watsonx_models("2, ibm/granite-3-8b-instruct,2")
+        mixed = run._resolve_watsonx_models("2, meta-llama/llama-3-3-70b-instruct,2")
         self.assertEqual(
             mixed,
             [
-                "mistralai/mistral-small-3-1-24b-instruct",
-                "ibm/granite-3-8b-instruct",
+                "mistralai/mistral-small-3-1-24b-instruct-2503",
+                "meta-llama/llama-3-3-70b-instruct",
             ],
         )
 

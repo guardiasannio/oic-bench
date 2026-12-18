@@ -100,10 +100,8 @@ def _discover_models(url: str, key_env: str) -> list[str]:
 
 WATSONX_MODELS = [
     ("meta-llama/llama-3-3-70b-instruct", "large"),
-    ("mistralai/mistral-small-3-1-24b-instruct", "mid"),
-    ("meta-llama/llama-3-1-8b-instruct", "small"),
-    ("ibm/granite-3-8b-instruct", "small IBM"),
-    ("ibm/granite-3-2b-instruct", "smallest"),
+    ("mistralai/mistral-small-3-1-24b-instruct-2503", "mid"),
+    ("meta-llama/llama-3-1-8b", "small, text generation only"),
 ]
 
 

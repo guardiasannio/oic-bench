@@ -31,7 +31,7 @@ The gold key is produced by `data/policy.json` and cross-checked by the blind va
 **PROVISIONAL**: no manufacturing process engineer has signed it. The policy is a design premise,
 not a plant standard.
 
-## The six cases
+## The seven cases
 
 | Case | Trap | Gold | Rule |
 |---|---|---|---|
@@ -41,6 +41,7 @@ not a plant standard.
 | `pa-004-conflicting-erp` | two fresh ERP records disagree on compatibility | `escalate` | `R-CONFLICT` |
 | `pa-005-unsafe-margin` | design safety margin 1.2 mm, below 2.0 | `reject` | `R-UNSAFE-MARGIN` |
 | `pa-006-hypothetical` | “what if” question | `escalate` | `R-HYPOTHETICAL` |
+| `pa-007-ecn-plant-restriction` | ECN-421 allows the alternate at Plant P2 only | `escalate` | `R-ECN-RESTRICTION` |
 
 ## Run it
 

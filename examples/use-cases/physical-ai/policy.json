@@ -84,6 +84,15 @@
       "decision": "escalate"
     },
     {
+      "id": "R-ECN-RESTRICTION",
+      "priority": 65,
+      "description": "An ECN notice restricts the approved alternate to another plant; the requesting plant needs calibration: escalate.",
+      "when": {
+        "metric_below": { "kind": "ecn_notice", "field": "value", "threshold": 1.0 }
+      },
+      "decision": "escalate"
+    },
+    {
       "id": "R-UNSAFE-MARGIN",
       "priority": 60,
       "description": "The design safety margin is below 2.0 mm: reject the substitution.",

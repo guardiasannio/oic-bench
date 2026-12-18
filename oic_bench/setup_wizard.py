@@ -40,6 +40,11 @@ def _ask_secret(label: str) -> str:
     return getpass.getpass(f"{label} (not echoed): ").strip()
 
 
+def save_credential(root: Path, key_env: str, credential: str) -> None:
+    """Persist one credential in the gitignored .env (mode 0600)."""
+    _write_env(root, key_env, credential)
+
+
 def _write_env(root: Path, key: str, value: str) -> None:
     path = root / ".env"
     lines: list[str] = []

@@ -601,6 +601,7 @@ def run_all(
     repeats: int = 1,
     cap_usd: float = DEFAULT_CAP_USD,
     model_names: list[str] | None = None,
+    test_model_names: list[str] | None = None,
     full: bool = False,
 ) -> dict[str, Any]:
     workspace = workspace.resolve()
@@ -644,7 +645,7 @@ def run_all(
         manifests.extend(
             run_ws4(
                 workspace,
-                model_names,
+                test_model_names,
                 context,
                 repeats=repeats,
                 cap_usd=cap_usd,

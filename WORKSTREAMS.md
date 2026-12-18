@@ -31,7 +31,7 @@ oic-bench run ws2 --model <model>
 
 Four representations (`A_raw`, `B_curated`, `C_wiki`, `D_graph`) × every selected model ×
 `single_call` × every case. Outputs: four run directories per model, each with
-`cases.csv`, `raw.jsonl`, `manifest.json`.
+`cases.csv`, `raw.jsonl` (per-step prompt/output hashes and notes), `manifest.json`.
 
 Acceptance: every representation has a complete run (coverage 100% of the cases), at the
 same declared token budget; truncation is flagged.
@@ -45,11 +45,17 @@ oic-bench run ws3 --model <model>
 ```
 
 Nine topologies (`single_call`, `react`, `plan_execute`, `supervisor`, `verifier`,
-`fixed_pipeline`, `reflexion`, `tree_of_thoughts`, `state_machine`) on the best WS2 context.
-Outputs: nine run directories per model.
+`fixed_pipeline`, `reflexion`, `tree_of_thoughts`, `state_machine`) on the best WS2 context,
+for every selected model. Outputs: nine run directories per model, each with `cases.csv`,
+`raw.jsonl` (per-step prompt/output hashes, stage labels and notes) and `manifest.json`.
 
-Acceptance: all nine topologies present; verifier failures are fail-open on unparseable
-verdicts and labelled; multi-call token and step totals are reported.
+The nine are not renamings of one pipeline. `react` runs a search action, receives an
+observation and then decides. `tree_of_thoughts` uses three different branch lenses, scores
+them and prunes to the highest-scoring branch. `state_machine` is a guarded graph: an
+evidence-gap guard can stop at INTAKE, and a check guard fails closed before DECIDE.
+
+Acceptance: all nine topologies present for every selected model; verifier failures are
+fail-open on unparseable verdicts and labelled; multi-call token and step totals are reported.
 
 ## WS4 — Model sweep
 

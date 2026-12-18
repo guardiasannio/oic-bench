@@ -139,6 +139,7 @@ def execute_run(
     backend = make_backend(model_config, workspace, tracker)
     started_at = utc_now_iso()
     rows: list[dict[str, Any]] = []
+    raw_rows: list[dict[str, Any]] = []
     all_identical = True
     measured_repeats = repeats >= 2
     capped = False
@@ -231,6 +232,20 @@ def execute_run(
             "error": error,
         }
         rows.append(row)
+        raw_rows.append(
+            {
+                "case_id": case["id"],
+                "topology": topology,
+                "context": context_label,
+                "representation": representation,
+                "decision": decision,
+                "rule": rule,
+                "calls": calls,
+                "notes": list(first_tokens.notes) if first_tokens is not None else [],
+                "steps": list(first_tokens.steps) if first_tokens is not None else [],
+                "error": error,
+            }
+        )
         if capped:
             break
 
@@ -270,6 +285,7 @@ def execute_run(
         "case_count": len(rows),
         "failed_cases": sum(1 for row in rows if row["error"]),
         "identical_repeats": identical,
+        "raw_artifact": "raw.jsonl",
         "notes": list(notes or []),
         "stub_disclaimer": (
             "stub backend: deterministic plumbing, not evidence about a model"
@@ -283,6 +299,9 @@ def execute_run(
         writer.writeheader()
         for row in rows:
             writer.writerow(row)
+    with open(run_dir / "raw.jsonl", "w", encoding="utf-8") as handle:
+        for record in raw_rows:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
     write_json(run_dir / "manifest.json", manifest)
     return manifest
 
@@ -353,22 +372,21 @@ def run_ws3(
     cap_usd: float = DEFAULT_CAP_USD,
 ) -> list[dict[str, Any]]:
     context = context or best_context(workspace)
-    models = _selected_models(workspace, model_names)
-    config = models[0]
     manifests = []
-    for topology in TOPOLOGIES:
-        manifests.append(
-            execute_run(
-                workspace,
-                "ws3",
-                config,
-                context,
-                topology,
-                repeats=repeats,
-                cap_usd=cap_usd,
-                notes=[f"best context from ws2: {context}"],
+    for config in _selected_models(workspace, model_names):
+        for topology in TOPOLOGIES:
+            manifests.append(
+                execute_run(
+                    workspace,
+                    "ws3",
+                    config,
+                    context,
+                    topology,
+                    repeats=repeats,
+                    cap_usd=cap_usd,
+                    notes=[f"best context from ws2: {context}"],
+                )
             )
-        )
     return manifests
 
 

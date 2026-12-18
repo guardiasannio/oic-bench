@@ -435,6 +435,7 @@ def generate_bed(
     attempts: int = 3,
     cap_usd: float = 2.0,
     replace: bool = True,
+    case_count: int = 6,
 ) -> dict[str, Any]:
     workspace = workspace.resolve()
     configs = load_model_configs(workspace)
@@ -448,6 +449,9 @@ def generate_bed(
     if str(config.get("backend")) == "stub":
         raise ValueError("the stub cannot generate a bed; configure a real model with `oic-bench setup`")
     backend = make_backend(config, workspace, CostTracker(cap_usd=cap_usd))
+    schema = SCHEMA.replace("6 cases", f"{case_count} cases").replace(
+        "six cases", f"{case_count} cases"
+    )
 
     # chat-capable watsonx models hit the 1024-token output ceiling on a
     # policy plus six cases. Start in batches so the first reply is not wasted.
@@ -457,12 +461,18 @@ def generate_bed(
         except Exception:  # noqa: BLE001 - a failed lookup still falls back to the API
             functions = None
         if functions is None or "text_chat" in functions:
-            return _generate_batched(backend, description, workspace, attempts, replace, config)
+            if case_count == 6:
+                return _generate_batched(
+                    backend, description, workspace, attempts, replace, config
+                )
+            # The batched path is fixed at six cases; a larger bed stays on the
+            # single path and benefits from the truncation detection below.
 
     prompt = (
         "You are designing a frozen evaluation bed for oic-bench.\n\n"
         f"USE CASE\n{description.strip()}\n\n"
-        f"{SCHEMA}"
+        f"Produce exactly {case_count} cases.\n\n"
+        f"{schema}"
     )
     errors: list[str] = []
     for attempt in range(1, attempts + 1):
@@ -487,6 +497,10 @@ def generate_bed(
             errors = ["the reply is not a JSON object with policy and cases"]
         else:
             errors = _validate_candidate(data)
+            if not errors and len(data.get("cases") or []) != case_count:
+                errors = [
+                    f"expected {case_count} cases, got {len(data.get('cases') or [])}"
+                ]
             if not errors:
                 _write_bed(workspace / "data", data, replace=replace)
                 return {

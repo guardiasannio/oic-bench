@@ -49,10 +49,23 @@ Nine topologies (`single_call`, `react`, `plan_execute`, `supervisor`, `verifier
 for every selected model. Outputs: nine run directories per model, each with `cases.csv`,
 `raw.jsonl` (per-step prompt/output hashes, stage labels and notes) and `manifest.json`.
 
-The nine are not renamings of one pipeline. `react` runs a search action, receives an
-observation and then decides. `tree_of_thoughts` uses three different branch lenses, scores
-them and prunes to the highest-scoring branch. `state_machine` is a guarded graph: an
-evidence-gap guard can stop at INTAKE, and a check guard fails closed before DECIDE.
+The nine are not renamings of one pipeline. The fidelity matrix below says what each one
+actually does, and what it is not:
+
+| Topology | Mechanism | What it is not |
+|---|---|---|
+| `single_call` | one prompt, one answer | a baseline, not a reasoning claim |
+| `react` | catalog without payloads; `ACTION: search("terms")` reads the permitted view; observation feeds the next prompt | external retrieval or a web tool |
+| `plan_execute` | 2–4 structured plan steps; the code executes each step and then decides | a formal planner |
+| `supervisor` | three role-scoped views (evidence, policy, risk); synthesis sees the notes, not the full records | independent agents |
+| `verifier` | separate proposal + verdict; accept, reject, malformed, missing and unknown verdicts are explicit | a formal verifier |
+| `fixed_pipeline` | typed facts -> typed rule -> final answer; each stage receives only the previous field | a free-form prompt chain |
+| `reflexion` | proposal, verdict, reflection on rejection, one retry | unbounded self-reflection |
+| `tree_of_thoughts` | two-level beam: 3 root lenses, score, prune to 2, expand the 2, score, decide | exhaustive tree search |
+| `state_machine` | explicit transition table: INTAKE -> gap/unknown -> ESCALATE, else CHECK -> uncertain/unknown -> ESCALATE, else DECIDE | a learned state model |
+
+If a run reports every context and every topology at the same 100%, the bed is saturated:
+the report says so and does not claim a topology difference.
 
 Acceptance: all nine topologies present for every selected model; verifier failures are
 fail-open on unparseable verdicts and labelled; multi-call token and step totals are reported.

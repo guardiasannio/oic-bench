@@ -406,7 +406,7 @@ def write_story(root: Path, summary: dict[str, Any], description: str | None = N
     )
     cost_entries = [entry for entry in summary.get("runs", []) if entry.get("phase") in {"ws2", "ws3", "ws4", "full"}]
     explorer = json.dumps(_explorer_data(summary), ensure_ascii=True).replace("</", "<\\/")
-    domain = str(policy.get("domain", "decision")).title()
+    domain = str(policy.get("domain", "decision")).replace("_", " ").title()
     title = f"Enterprise Context Advantage — {domain}"
     fingerprint = next((str(entry.get("fingerprint")) for entry in runs if entry.get("fingerprint")), "not measured")
     commit = next((str(entry.get("git_commit")) for entry in runs if entry.get("git_commit")), "not measured")

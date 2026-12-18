@@ -299,14 +299,17 @@ def _condition_matches(when: dict[str, Any], features: dict[str, Any]) -> bool:
             kind = str(cfg.get("kind", ""))
             field = str(cfg.get("field", "value"))
             threshold = float(cfg.get("threshold", 0.0))
-            value = features["values"].get(kind)
+            records = features["kinds"].get(kind, [])
+            if not records:
+                return False
+            latest = max(records, key=lambda record: str(record.get("acquired_at", "")))
+            value = payload_number(latest, field)
             if value is None:
                 return False
             if key == "metric_below" and not value < threshold:
                 return False
             if key == "metric_above" and not value > threshold:
                 return False
-            _ = field
         else:
             return False
     return True
@@ -381,9 +384,9 @@ def _validator_features(case: dict[str, Any], policy: dict[str, Any]) -> dict[st
         tolerance = float(cfg.get("tolerance", 0.0))
         numbers: list[float] = []
         for record in found.get(kind, []):
-            raw = record.get("payload", {}).get(field)
-            if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-                numbers.append(float(raw))
+            number = payload_number(record, field)
+            if number is not None:
+                numbers.append(number)
         if len(numbers) > 1 and max(numbers) - min(numbers) > tolerance:
             conflicts.append(str(kind))
 
@@ -442,18 +445,23 @@ class BlindValidator:
                 elif key in ("metric_below", "metric_above"):
                     cfg = expected or {}
                     kind = str(cfg.get("kind", ""))
-                    values = []
-                    for record in features["kinds"].get(kind, []):
-                        raw = record.get("payload", {}).get(str(cfg.get("field", "value")))
-                        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-                            values.append(float(raw))
+                    field = str(cfg.get("field", "value"))
+                    records = features["kinds"].get(kind, [])
                     threshold = float(cfg.get("threshold", 0.0))
-                    if not values:
+                    if not records:
                         matched = False
-                    elif key == "metric_below" and not values[-1] < threshold:
-                        matched = False
-                    elif key == "metric_above" and not values[-1] > threshold:
-                        matched = False
+                    else:
+                        latest = max(
+                            records,
+                            key=lambda record: str(record.get("acquired_at", "")),
+                        )
+                        value = payload_number(latest, field)
+                        if value is None:
+                            matched = False
+                        elif key == "metric_below" and not value < threshold:
+                            matched = False
+                        elif key == "metric_above" and not value > threshold:
+                            matched = False
                 if not matched:
                     break
             if matched:

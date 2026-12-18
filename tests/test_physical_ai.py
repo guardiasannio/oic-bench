@@ -33,6 +33,51 @@ class PhysicalAIUseCaseTests(unittest.TestCase):
         self.assertEqual(entry["rule"], "R-MISSING")
         self.assertIn("process_flow", entry["features"]["missing"])
 
+    def test_the_two_engines_agree_on_a_metric_field_and_the_latest_record(self) -> None:
+        policy = {
+            "actions": ["substitute", "reject", "escalate"],
+            "escalation_action": "escalate",
+            "default_decision": "escalate",
+            "required_kinds": ["erp"],
+            "freshness_hours": {"erp": 24},
+            "rules": [
+                {
+                    "id": "R-COMPATIBLE",
+                    "priority": 1,
+                    "when": {
+                        "metric_above": {
+                            "kind": "erp",
+                            "field": "compatibility",
+                            "threshold": 0.5,
+                        }
+                    },
+                    "decision": "substitute",
+                }
+            ],
+        }
+        case = {
+            "id": "metric-case",
+            "decision_at": "2026-03-10T08:00:00Z",
+            "question": "May we substitute?",
+            "records": [
+                {
+                    "id": "old",
+                    "kind": "erp",
+                    "acquired_at": "2026-03-10T05:00:00Z",
+                    "payload": {"value": 0.0, "compatibility": 0.9},
+                },
+                {
+                    "id": "new",
+                    "kind": "erp",
+                    "acquired_at": "2026-03-10T07:00:00Z",
+                    "payload": {"value": 0.0, "compatibility": 0.1},
+                },
+            ],
+        }
+        key = answer_key([case], policy)
+        self.assertEqual(key["agreement_rate"], 1.0)
+        self.assertEqual(key["cases"]["metric-case"]["decision"], "escalate")
+
     def test_the_non_agricultural_actions_are_present(self) -> None:
         policy = load_policy(DATA)
         self.assertEqual(policy["actions"], ["substitute", "reject", "escalate"])

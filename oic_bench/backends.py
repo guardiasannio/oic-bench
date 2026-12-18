@@ -52,12 +52,29 @@ class WatsonxApiError(RuntimeError):
         self.detail = detail
 
 
+def _function_name(function: Any) -> str:
+    if isinstance(function, dict):
+        return str(function.get("id") or "")
+    return str(function)
+
+
 def watsonx_functions(spec: dict[str, Any]) -> set[str]:
-    """The ``functions`` list of one foundation-model spec, as a set."""
+    """The ``functions`` list of one foundation-model spec, as a set.
+
+    The live ``foundation_model_specs`` response returns objects such as
+    ``{"id": "text_chat"}``; older mocks and some clients return plain strings.
+    Accept both shapes.
+    """
     functions = spec.get("functions") or []
     if isinstance(functions, str):
         functions = [functions]
-    return {str(function) for function in functions}
+    if not isinstance(functions, list):
+        return set()
+    return {
+        name
+        for name in (_function_name(function) for function in functions)
+        if name
+    }
 
 
 def watsonx_text_model_ids(specs: dict[str, Any]) -> list[str]:

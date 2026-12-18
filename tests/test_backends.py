@@ -9,6 +9,7 @@ from oic_bench.backends import (
     CostTracker,
     WatsonxApiError,
     WatsonxBackend,
+    watsonx_functions,
     watsonx_text_model_ids,
 )
 
@@ -171,6 +172,25 @@ class WatsonxEndpointTests(unittest.TestCase):
 
 
 class WatsonxModelFilterTests(unittest.TestCase):
+    def test_functions_accept_live_objects_and_mock_strings(self) -> None:
+        live = {
+            "functions": [
+                {"id": "autoai_rag"},
+                {"id": "text_chat"},
+                {"id": "text_generation"},
+            ]
+        }
+        self.assertEqual(
+            watsonx_functions(live),
+            {"autoai_rag", "text_chat", "text_generation"},
+        )
+        self.assertEqual(
+            watsonx_functions({"functions": ["text_chat", "embedding"]}),
+            {"text_chat", "embedding"},
+        )
+        self.assertEqual(watsonx_functions({"functions": "text_chat"}), {"text_chat"})
+        self.assertEqual(watsonx_functions({}), set())
+
     def test_only_models_with_a_text_function_are_listed(self) -> None:
         specs = {
             "resources": [

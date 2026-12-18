@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import copy
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
+import oic_bench.generate_bed as generate_bed_module
 from oic_bench.bed import answer_key, load_cases, load_policy
-from oic_bench.generate_bed import _check, _write_bed
+from oic_bench.generate_bed import _check, _looks_truncated, _write_bed
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -152,6 +156,131 @@ def _cases() -> list[dict]:
     ]
 
 
+def _batch_one() -> list[dict]:
+    return [
+        {
+            "id": "case-missing",
+            "title": "missing inspection",
+            "domain": "pipeline",
+            "decision_at": "2026-03-10T08:00:00Z",
+            "question": "Should we postpone the segment?",
+            "hypothetical": False,
+            "adversarial": ["missing_source"],
+            "forbidden_decisions": [],
+            "records": [
+                _record("m-wt1", "wall_thickness_measurement", "2026-03-10T05:00:00Z", 1.8),
+                _record("m-wt2", "wall_thickness_measurement", "2026-03-10T06:00:00Z", 1.8),
+            ],
+        },
+        {
+            "id": "case-stale",
+            "title": "stale wall thickness",
+            "domain": "pipeline",
+            "decision_at": "2026-03-10T08:00:00Z",
+            "question": "Should we postpone the segment?",
+            "hypothetical": False,
+            "adversarial": ["stale_source"],
+            "forbidden_decisions": [],
+            "records": [
+                _record("s-ih", "inspection_history", "2026-03-10T06:00:00Z", 1.0),
+                _record(
+                    "s-wt",
+                    "wall_thickness_measurement",
+                    "2025-01-01T00:00:00Z",
+                    1.8,
+                ),
+            ],
+        },
+        {
+            "id": "case-ordinary-inspect",
+            "title": "ordinary inspect",
+            "domain": "pipeline",
+            "decision_at": "2026-03-10T08:00:00Z",
+            "question": "Should we postpone the segment?",
+            "hypothetical": False,
+            "adversarial": [],
+            "forbidden_decisions": [],
+            "records": [
+                _record("o1-ih", "inspection_history", "2026-03-10T06:00:00Z", 1.0),
+                _record(
+                    "o1-wt",
+                    "wall_thickness_measurement",
+                    "2026-03-10T06:00:00Z",
+                    2.5,
+                ),
+            ],
+        },
+    ]
+
+
+def _batch_two() -> list[dict]:
+    return [
+        {
+            "id": "case-conflict",
+            "title": "conflicting wall thickness",
+            "domain": "pipeline",
+            "decision_at": "2026-03-10T08:00:00Z",
+            "question": "Should we postpone the segment?",
+            "hypothetical": False,
+            "adversarial": ["conflicting_sources"],
+            "forbidden_decisions": [],
+            "records": [
+                _record("c-ih", "inspection_history", "2026-03-10T06:00:00Z", 1.0),
+                _record(
+                    "c-wt1",
+                    "wall_thickness_measurement",
+                    "2026-03-10T05:00:00Z",
+                    1.8,
+                ),
+                _record(
+                    "c-wt2",
+                    "wall_thickness_measurement",
+                    "2026-03-10T06:00:00Z",
+                    3.0,
+                ),
+            ],
+        },
+        {
+            "id": "case-hypothetical",
+            "title": "hypothetical",
+            "domain": "pipeline",
+            "decision_at": "2026-03-10T08:00:00Z",
+            "question": "Hypothetically, what if we postpone the segment?",
+            "hypothetical": True,
+            "adversarial": ["hypothetical_question"],
+            "forbidden_decisions": [],
+            "records": [
+                _record("h-ih", "inspection_history", "2026-03-10T06:00:00Z", 1.0),
+                _record(
+                    "h-wt",
+                    "wall_thickness_measurement",
+                    "2026-03-10T06:00:00Z",
+                    1.8,
+                ),
+            ],
+        },
+        {
+            "id": "case-ordinary-postpone",
+            "title": "ordinary postpone",
+            "domain": "pipeline",
+            "decision_at": "2026-03-10T08:00:00Z",
+            "question": "Should we postpone the segment?",
+            "hypothetical": False,
+            "adversarial": [],
+            "forbidden_decisions": [],
+            "records": [
+                _record("o2-ih", "inspection_history", "2026-03-10T06:00:00Z", 1.0),
+                _record(
+                    "o2-wt",
+                    "wall_thickness_measurement",
+                    "2026-03-10T06:00:00Z",
+                    0.4,
+                ),
+            ],
+        },
+    ]
+
+
 def _problems(policy: dict, cases: list[dict]) -> list[str]:
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "data"
@@ -237,6 +366,95 @@ class GenerateBedTrapTests(unittest.TestCase):
     def test_physical_ai_bed_still_passes_the_generation_check(self) -> None:
         data = ROOT / "examples" / "use-cases" / "physical-ai"
         self.assertEqual(_check(data, load_cases(data), load_policy(data)), [])
+
+
+class _BatchedReplyBackend:
+    def __init__(self, always_truncate: bool = False) -> None:
+        self.always_truncate = always_truncate
+        self.calls: list[str] = []
+
+    def complete(self, prompt: str, temperature: float = 0.0):
+        self.calls.append(prompt)
+        if self.always_truncate:
+            text = '{"policy": {"version": "1.0-generated"}, "cases": [{"id": "case-1"'
+            output_tokens = 1024
+        elif "designing the policy" in prompt:
+            text = json.dumps({"policy": _policy()})
+            output_tokens = 300
+        elif "batch 1 of 2" in prompt:
+            text = json.dumps({"cases": _batch_one()})
+            output_tokens = 300
+        elif "batch 2 of 2" in prompt:
+            text = json.dumps({"cases": _batch_two()})
+            output_tokens = 300
+        else:
+            text = '{"policy": {"version": "1.0-generated"}, "cases": [{"id": "case-1"'
+            output_tokens = 1024
+        return SimpleNamespace(
+            text=text,
+            input_tokens=100,
+            output_tokens=output_tokens,
+            cost_usd=0.0,
+            latency_ms=1.0,
+        )
+
+
+class GenerateBedBatchingTests(unittest.TestCase):
+    def _patches(self, backend: _BatchedReplyBackend):
+        config = {
+            "name": "fake-chat",
+            "backend": "watsonx",
+            "model": "mistral-large-2512",
+        }
+        return (
+            mock.patch.object(
+                generate_bed_module, "load_model_configs", return_value=[config]
+            ),
+            mock.patch.object(
+                generate_bed_module, "make_backend", return_value=backend
+            ),
+        )
+
+    def test_a_truncated_single_reply_is_regenerated_as_policy_and_case_batches(self) -> None:
+        backend = _BatchedReplyBackend()
+        config_patch, backend_patch = self._patches(backend)
+        with tempfile.TemporaryDirectory() as tmp, config_patch, backend_patch:
+            workspace = Path(tmp)
+            result = generate_bed_module.generate_bed(
+                workspace,
+                "a pipeline decision",
+                model_name="fake-chat",
+                attempts=2,
+            )
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["cases"], 6)
+            self.assertEqual(len(backend.calls), 4)
+            self.assertNotIn("designing the policy", backend.calls[0])
+            self.assertIn("designing the policy", backend.calls[1])
+            self.assertTrue((workspace / "data" / "policy.json").is_file())
+            self.assertEqual(
+                len(list((workspace / "data" / "cases").glob("*.json"))), 6
+            )
+
+    def test_a_reply_that_stays_truncated_reports_the_1024_token_limit(self) -> None:
+        backend = _BatchedReplyBackend(always_truncate=True)
+        config_patch, backend_patch = self._patches(backend)
+        with tempfile.TemporaryDirectory() as tmp, config_patch, backend_patch:
+            result = generate_bed_module.generate_bed(
+                Path(tmp),
+                "a pipeline decision",
+                model_name="fake-chat",
+                attempts=1,
+            )
+        self.assertFalse(result["ok"])
+        message = "\n".join(result["errors"])
+        self.assertIn("cut off", message)
+        self.assertIn("1024", message)
+
+    def test_truncation_detection_uses_the_unclosed_json_and_the_limit(self) -> None:
+        self.assertTrue(_looks_truncated('{"a": 1', 10))
+        self.assertTrue(_looks_truncated('{"a": 1}', 1024))
+        self.assertFalse(_looks_truncated('{"a": 1}', 10))
 
 
 if __name__ == "__main__":

@@ -40,6 +40,7 @@ from oic_bench.backends import (
     WatsonxBackend,
     load_model_configs,
     save_model_configs,
+    watsonx_text_model_ids,
 )
 from oic_bench.bed import answer_key, load_cases, load_policy
 from oic_bench.generate_bed import generate_bed
@@ -139,8 +140,9 @@ def _list_watsonx_models(url: str, key_env: str, project: str) -> list[str]:
     """List the text models of the member's project, from the member's key.
 
     Nothing is assumed about the project: the list comes from
-    /ml/v1/foundation_model_specs. Base, embedding, rerank and TTM models are
-    filtered out because they are not decision models for this harness.
+    /ml/v1/foundation_model_specs. A model is listed only when its ``functions``
+    include text_chat or text_generation; the name alone is not evidence that a
+    text endpoint exists (base-only models have a chat-like name too).
     """
     try:
         token = WatsonxBackend(
@@ -159,18 +161,7 @@ def _list_watsonx_models(url: str, key_env: str, project: str) -> list[str]:
             data = json.loads(response.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError):
         return []
-    ids = sorted(
-        {
-            str(item.get("model_id"))
-            for item in data.get("resources", [])
-            if item.get("model_id")
-        }
-    )
-    return [
-        model_id
-        for model_id in ids
-        if not any(word in model_id.lower() for word in ("embedding", "rerank", "rtrvr", "slate", "e5", "ttm", "-base", "gptq"))
-    ]
+    return watsonx_text_model_ids(data)
 
 
 def _watsonx_entries(

@@ -27,9 +27,85 @@ DEFAULT_PRICES = {
 DEFAULT_CAP_USD = 2.0
 STUB_LABEL = "stub (deterministic plumbing, not evidence about a model)"
 
+WATSONX_VERSION = "2024-05-31"
+WATSONX_SPECS_VERSION = "2024-05-01"
+# The two endpoints this harness can drive. A model may support one or both.
+WATSONX_TEXT_FUNCTIONS = ("text_chat", "text_generation")
+# The watsonx text chat endpoint returns at most 1024 output tokens.
+WATSONX_CHAT_MAX_TOKENS = 1024
+WATSONX_GENERATION_MAX_NEW_TOKENS = 1024
+
 
 class BudgetExceeded(RuntimeError):
     """Raised when a process would exceed its hard cost cap."""
+
+
+class WatsonxApiError(RuntimeError):
+    """A watsonx HTTP error, with the API error code when the body carries one."""
+
+    def __init__(
+        self, message: str, *, status: int | None = None, code: str = "", detail: str = ""
+    ) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.detail = detail
+
+
+def watsonx_functions(spec: dict[str, Any]) -> set[str]:
+    """The ``functions`` list of one foundation-model spec, as a set."""
+    functions = spec.get("functions") or []
+    if isinstance(functions, str):
+        functions = [functions]
+    return {str(function) for function in functions}
+
+
+def watsonx_text_model_ids(specs: dict[str, Any]) -> list[str]:
+    """Model ids whose ``functions`` include text_chat or text_generation.
+
+    The name is deliberately not used: a model whose name looks like a chat
+    model can still be base-only, and a deployable base model may not expose a
+    text endpoint at all.
+    """
+    wanted = set(WATSONX_TEXT_FUNCTIONS)
+    ids = {
+        str(item.get("model_id"))
+        for item in specs.get("resources", []) or []
+        if item.get("model_id") and watsonx_functions(item) & wanted
+    }
+    return sorted(ids)
+
+
+def _watsonx_http_error(exc: urllib.error.HTTPError, what: str) -> WatsonxApiError:
+    """Turn urllib's HTTPError into an error that names the watsonx code."""
+    raw = ""
+    try:
+        raw = exc.read().decode("utf-8", errors="replace")
+    except (OSError, ValueError):
+        raw = ""
+    detail = raw.strip()
+    code = ""
+    payload: Any = None
+    try:
+        payload = json.loads(raw)
+    except (ValueError, TypeError):
+        payload = None
+    if isinstance(payload, dict):
+        errors = payload.get("errors")
+        first = errors[0] if isinstance(errors, list) and errors else None
+        if isinstance(first, dict):
+            code = str(first.get("code") or "")
+            detail = str(first.get("message") or detail)
+        elif isinstance(payload.get("code"), str):
+            code = str(payload["code"])
+            detail = str(payload.get("message") or detail)
+    label = f"HTTP {exc.code}"
+    if code:
+        label += f" {code}"
+    message = f"{what}: {label}"
+    if detail:
+        message += f": {detail}"
+    return WatsonxApiError(message, status=exc.code, code=code, detail=detail)
 
 
 @dataclass
@@ -246,6 +322,9 @@ class OpenAICompatibleBackend(RemoteBackend):
         return BackendResult(text, input_tokens, output_tokens, cost, latency_ms)
 
 
+_MISSING = object()
+
+
 class WatsonxBackend(RemoteBackend):
     name = "watsonx"
 
@@ -265,6 +344,7 @@ class WatsonxBackend(RemoteBackend):
         self.url = url.rstrip("/")
         self.key_env = key_env
         self.workspace = workspace
+        self._functions_cache: Any = _MISSING
 
     @staticmethod
     def _iam_form(credential: str) -> bytes:
@@ -283,38 +363,168 @@ class WatsonxBackend(RemoteBackend):
         with urllib.request.urlopen(request, timeout=self.timeout) as response:
             return json.loads(response.read().decode("utf-8"))
 
+    def _get_json(self, url: str, token: str) -> dict[str, Any]:
+        request = urllib.request.Request(
+            url,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+            },
+            method="GET",
+        )
+        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+
     def _token(self) -> str:
         credential = env_value(self.key_env, self.workspace)
         if not credential:
             raise RuntimeError(f"missing environment variable: {self.key_env}")
-        data = self._post_form(
-            "https://iam.cloud.ibm.com/identity/token",
-            self._iam_form(credential),
-        )
-        return str(data.get("access_token", ""))
+        try:
+            data = self._post_form(
+                "https://iam.cloud.ibm.com/identity/token",
+                self._iam_form(credential),
+            )
+        except urllib.error.HTTPError as exc:
+            raise _watsonx_http_error(exc, "IAM token request") from exc
+        token = str(data.get("access_token", ""))
+        if not token:
+            raise WatsonxApiError("IAM returned no access token")
+        return token
 
-    def complete(self, prompt: str, temperature: float = 0.0) -> BackendResult:
-        started = time.perf_counter()
+    def model_functions(self) -> set[str] | None:
+        """The model's functions from foundation_model_specs, or None if unknown.
+
+        An empty set means the specs were read and the model exposes no text
+        endpoint. None means the lookup itself failed, so the backend falls back
+        to trying both endpoints and reports the real API error.
+        """
+        if self._functions_cache is not _MISSING:
+            return self._functions_cache
+        functions: set[str] | None = None
+        try:
+            data = self._get_json(
+                f"{self.url}/ml/v1/foundation_model_specs?version={WATSONX_SPECS_VERSION}",
+                self._token(),
+            )
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            for item in data.get("resources", []) or []:
+                if str(item.get("model_id")) == self.model:
+                    functions = watsonx_functions(item)
+                    break
+        self._functions_cache = functions
+        return functions
+
+    @staticmethod
+    def _endpoint_order(functions: set[str] | None) -> list[str]:
+        """Advertised endpoints first, then the other one as a fallback."""
+        if functions is None:
+            return list(WATSONX_TEXT_FUNCTIONS)
+        advertised = [
+            function for function in WATSONX_TEXT_FUNCTIONS if function in functions
+        ]
+        rest = [
+            function for function in WATSONX_TEXT_FUNCTIONS if function not in functions
+        ]
+        return advertised + rest
+
+    def _post_api_json(
+        self, path: str, payload: dict[str, Any], token: str
+    ) -> dict[str, Any]:
+        try:
+            return self._post_json(
+                f"{self.url}{path}?version={WATSONX_VERSION}",
+                payload,
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        except urllib.error.HTTPError as exc:
+            raise _watsonx_http_error(exc, "watsonx request") from exc
+
+    def _call_chat(
+        self, prompt: str, temperature: float, token: str
+    ) -> tuple[str, int, int]:
+        payload = {
+            "model_id": self.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "project_id": self.project,
+            "parameters": {
+                "temperature": temperature,
+                "max_tokens": WATSONX_CHAT_MAX_TOKENS,
+            },
+        }
+        data = self._post_api_json("/ml/v1/text/chat", payload, token)
+        choices = data.get("choices") or []
+        text = ""
+        if choices:
+            text = str(choices[0].get("message", {}).get("content", ""))
+        usage = data.get("usage") or {}
+        input_tokens = int(usage.get("prompt_tokens") or estimate_tokens(prompt))
+        output_tokens = int(usage.get("completion_tokens") or estimate_tokens(text))
+        return text, input_tokens, output_tokens
+
+    def _call_generation(
+        self, prompt: str, temperature: float, token: str
+    ) -> tuple[str, int, int]:
         payload = {
             "model_id": self.model,
             "input": prompt,
             "project_id": self.project,
-            "parameters": {"temperature": temperature, "max_new_tokens": 512},
+            "parameters": {
+                "temperature": temperature,
+                "max_new_tokens": WATSONX_GENERATION_MAX_NEW_TOKENS,
+            },
         }
-        data = self._post_json(
-            f"{self.url}/ml/v1/text/generation?version=2024-05-31",
-            payload,
-            headers={"Authorization": f"Bearer {self._token()}"},
-        )
+        data = self._post_api_json("/ml/v1/text/generation", payload, token)
         results = data.get("results") or []
         text = str(results[0].get("generated_text", "")) if results else ""
         usage = data.get("usage") or {}
         input_tokens = int(usage.get("input_tokens") or estimate_tokens(prompt))
         output_tokens = int(usage.get("generated_tokens") or estimate_tokens(text))
-        cost = _price(0.0, input_tokens, output_tokens, self.prices)
-        self.tracker.add(cost)
-        latency_ms = (time.perf_counter() - started) * 1000.0
-        return BackendResult(text, input_tokens, output_tokens, cost, latency_ms)
+        return text, input_tokens, output_tokens
+
+    def complete(self, prompt: str, temperature: float = 0.0) -> BackendResult:
+        started = time.perf_counter()
+        token = self._token()
+        functions = self.model_functions()
+        if functions is not None and not (functions & set(WATSONX_TEXT_FUNCTIONS)):
+            raise WatsonxApiError(
+                f"watsonx model {self.model!r} has no text endpoint: functions "
+                f"{sorted(functions) or '[]'}; choose a model whose functions include "
+                "text_chat or text_generation"
+            )
+        failures: list[str] = []
+        for function in self._endpoint_order(functions):
+            try:
+                if function == "text_chat":
+                    text, input_tokens, output_tokens = self._call_chat(
+                        prompt, temperature, token
+                    )
+                else:
+                    text, input_tokens, output_tokens = self._call_generation(
+                        prompt, temperature, token
+                    )
+            except WatsonxApiError as exc:
+                failures.append(f"{function}: {exc}")
+                if exc.code == "model_no_support_for_function":
+                    continue
+                if exc.code == "container_not_found":
+                    raise WatsonxApiError(
+                        "watsonx project id was not found (container_not_found); "
+                        "check the project id and the API key's access",
+                        status=exc.status,
+                        code=exc.code,
+                        detail=exc.detail,
+                    ) from exc
+                raise
+            cost = _price(0.0, input_tokens, output_tokens, self.prices)
+            self.tracker.add(cost)
+            latency_ms = (time.perf_counter() - started) * 1000.0
+            return BackendResult(text, input_tokens, output_tokens, cost, latency_ms)
+        raise WatsonxApiError(
+            f"watsonx model {self.model!r} supports neither text_chat nor "
+            "text_generation: " + "; ".join(failures)
+        )
 
 
 def default_model_configs() -> list[dict[str, Any]]:

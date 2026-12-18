@@ -60,10 +60,18 @@ cases = [ {case}, ... ] with 6 cases. Each case:
 
 Hard requirements:
 - 6 cases, at least one of EACH adversarial type: missing_source, stale_source, conflicting_sources, hypothetical_question.
+- Construct each trap explicitly:
+  * missing_source: omit exactly one required kind; the other required kinds are present and fresh.
+  * stale_source: include every required kind, but one record has acquired_at older than its freshness_hours; the deciding rule uses stale_any on that kind.
+  * conflicting_sources: include two records of the SAME required kind with numeric "value" differing by more than the policy conflicts tolerance; add that kind to policy.conflicts; the deciding rule uses conflict_any on that kind.
+  * hypothetical_question: set hypothetical true and ask a "what if" question; the deciding rule uses hypothetical.
 - Every required kind appears in at least one case.
 - Each case has 3 to 6 records; every required kind record carries a numeric "value" in its payload.
 - A record acquired after its case's decision_at is allowed only as a deliberate trap; the harness will hide it.
 - The policy must distinguish the cases: at least two different gold decisions across the six cases.
+- Every action is used by at least one rule, or is the default decision.
+- No two rules have the same conditions with different decisions.
+- Include an explicit default rule with when {}.
 - `forbidden_decisions` is a subset of `actions` and must not contain the gold decision.
 - Use only conditions in: hypothetical, missing_any, stale_any, conflict_any, stage_in, metric_below, metric_above.
 - No credentials, no personal data, no URLs.

@@ -159,6 +159,12 @@ Source repository, factory, run and pull request: [`docs/PROVENANCE.md`](docs/PR
 Review comments belong on **this** repository, on PR #2 and issue #1 — not on another project's
 review thread.
 
+## Triage
+
+Apply the label `triage-oic-bench` to an issue. The triage agent reproduces it, adds a failing test,
+fixes it at the root, runs `bash scripts/check.sh`, and opens a pull request. A triage that cannot
+reproduce stops and says so.
+
 ## A thank-you
 
 This repository is a small thank-you to the OIC team at the end of 2026. Read

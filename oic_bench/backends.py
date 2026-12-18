@@ -10,6 +10,7 @@ import json
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -255,17 +256,30 @@ class WatsonxBackend(RemoteBackend):
         self.key_env = key_env
         self.workspace = workspace
 
+    @staticmethod
+    def _iam_form(credential: str) -> bytes:
+        """IAM expects a form body, not JSON. Keep the encoding testable."""
+        return urllib.parse.urlencode(
+            {
+                "grant_type": "urn:ibm:params:oauth:grant-type:apikey",
+                "apikey": credential,
+            }
+        ).encode("utf-8")
+
+    def _post_form(self, url: str, body: bytes) -> dict[str, Any]:
+        request = urllib.request.Request(url, data=body, method="POST")
+        request.add_header("Content-Type", "application/x-www-form-urlencoded")
+        request.add_header("Accept", "application/json")
+        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+
     def _token(self) -> str:
         credential = env_value(self.key_env, self.workspace)
         if not credential:
             raise RuntimeError(f"missing environment variable: {self.key_env}")
-        data = self._post_json(
+        data = self._post_form(
             "https://iam.cloud.ibm.com/identity/token",
-            {
-                "grant_type": "urn:ibm:params:oauth:grant-type:apikey",
-                "apikey": credential,
-            },
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            self._iam_form(credential),
         )
         return str(data.get("access_token", ""))
 

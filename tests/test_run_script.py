@@ -239,7 +239,7 @@ class WorkspaceDefaultTests(unittest.TestCase):
                 os.chdir(current)
 
             self.assertEqual(code, 0)
-            workspace = clone / "workspace"
+            workspace = (clone / "workspace").resolve()
             self.assertEqual(calls.get("bed_root"), workspace)
             self.assertEqual(calls.get("run_root"), workspace)
             self.assertTrue((workspace / "data" / "policy.json").is_file())

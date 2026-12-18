@@ -50,11 +50,17 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
     context_scores = _group_mean(ws2, "context", "correct_rate")
     topology_scores = _group_mean(ws3, "topology", "correct_rate")
 
+    stub_used = any("stub" in str(entry.get("model", "")).lower() for entry in runs)
     findings: list[dict[str, str]] = []
     if context_scores:
         best = sorted(context_scores.items(), key=lambda item: (-item[1], item[0]))[0]
         worst = sorted(context_scores.items(), key=lambda item: (item[1], item[0]))[0]
         delta = best[1] - worst[1]
+        evidence = (
+            "Stub backends make this plumbing, not evidence."
+            if stub_used
+            else "One model and this case count are a direction, not a conclusion."
+        )
         findings.append(
             {
                 "title": "Context representation moves the correct rate",
@@ -62,7 +68,7 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
                     f"Across WS2 the best representation was {best[0]} at "
                     f"{_fmt_rate(best[1])} correct; the weakest was {worst[0]} at "
                     f"{_fmt_rate(worst[1])}. The spread is {delta * 100:.1f} percentage points "
-                    "at the same token budget. Stub backends make this plumbing, not evidence."
+                    f"at the same token budget. {evidence}"
                 ),
             }
         )
@@ -81,8 +87,12 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
                 "title": "Topology is a second, smaller lever",
                 "body": (
                     f"On the best WS2 context, {best_top[0]} had the highest correct rate "
-                    f"({_fmt_rate(best_top[1])}) among the nine topologies. A tie is a tie; "
-                    "do not read a winner from a deterministic stub."
+                    f"({_fmt_rate(best_top[1])}) among the nine topologies. "
+                    + (
+                        "A tie is a tie; do not read a winner from a deterministic stub."
+                        if stub_used
+                        else "A tie is a tie; do not read a winner from one model."
+                    )
                 ),
             }
         )
@@ -97,6 +107,11 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
     policy_meta = summary.get("policy", {})
     escalation = str(policy_meta.get("escalation_action", "escalate"))
     floor_action = str(policy_meta.get("default_decision", "no_intervention"))
+    if floor_action == escalation:
+        non_escalation = [
+            str(action) for action in policy_meta.get("actions", []) if str(action) != escalation
+        ]
+        floor_action = non_escalation[0] if non_escalation else floor_action
     escalate = next((item for item in baselines if item.get("topology") == f"always_{escalation}"), None)
     no_action = next(
         (item for item in baselines if item.get("topology") == f"always_{floor_action}"), None
@@ -142,10 +157,17 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
 
     if context_scores:
         best_context = sorted(context_scores.items(), key=lambda item: (-item[1], item[0]))[0][0]
-        recommendation = (
-            f"Recommendation: use {best_context} as the default context, but re-run it on a real "
-            "model and have a domain expert sign the key before anyone quotes the number."
-        )
+        if stub_used:
+            recommendation = (
+                f"Recommendation: use {best_context} as the default context, but re-run it on a real "
+                "model and have a domain expert sign the key before anyone quotes the number."
+            )
+        else:
+            recommendation = (
+                f"Recommendation: use {best_context} as the default context; one model and this "
+                "case count are a direction, and a domain expert must sign the key before anyone "
+                "quotes the number."
+            )
     else:
         recommendation = (
             "Recommendation: do not choose a context yet. Measure WS2 first."

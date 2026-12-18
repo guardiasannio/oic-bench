@@ -211,7 +211,8 @@ def main(argv: list[str] | None = None) -> int:
     print("RESULT")
     print(f"1. Best context: {best} — {correct:.0f}/{n_cases:.0f} correct")
     print(f"2. Cost: ${cost:.4f} — {tokens:.0f} tokens — {len(runs)} runs")
-    print(f"3. Report: {result['report']}")
+    print(f"3. Story: {result.get('story', result['report'])}")
+    print(f"   Metrics report: {result['report']}")
     return 0
 
 

@@ -638,11 +638,14 @@ def run_all(
     manifests.extend(run_placebo(workspace, model_names, repeats=repeats, cap_usd=cap_usd))
     summary = score_all(workspace)
     from .report import write_report
+    from .story import write_story
 
     report_path = write_report(workspace, summary)
+    story_path = write_story(workspace, summary)
     return {
         "manifests": manifests,
         "summary": summary,
         "report": str(report_path),
+        "story": str(story_path),
         "best_context": context,
     }

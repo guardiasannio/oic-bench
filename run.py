@@ -7,6 +7,10 @@ It asks for (1) the use case, (2) the provider and API key, (3) the model.
 Then it builds the frozen bed, runs WS1-WS4, writes reports/report.html and
 prints three results: best context, cost, report path.
 
+The run writes to ./workspace by default, so the bundled demo in data/ stays
+the demo. A rerun reuses the saved use case, the key in .env and the saved
+models; it replaces only the primary model and keeps the WS4 sweep.
+
 Nothing else needs to be installed. Python 3.10+ and one model endpoint
 are enough.
 """
@@ -22,6 +26,7 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 if sys.version_info < (3, 10):
     # The colleague runs `python3 run.py`; find a newer interpreter and use it.
@@ -39,6 +44,7 @@ from oic_bench.backends import (
     CostTracker,
     WatsonxBackend,
     load_model_configs,
+    models_path,
     save_model_configs,
 )
 from oic_bench.bed import answer_key, load_cases, load_policy
@@ -47,9 +53,11 @@ from oic_bench.runner import run_all
 from oic_bench.setup_wizard import (
     CURVEBEND_DEFAULT_MODEL,
     CURVEBEND_URL,
+    load_use_case,
     run_setup,
     save_credential,
 )
+from oic_bench.util import env_value
 from oic_bench.workspace import init_workspace
 
 PROVIDERS = {
@@ -93,10 +101,106 @@ watsonx.ai needs two things:
 If you have neither, answer N; the run continues on the primary model.
 """
 
+# A run writes here, not into the repository root: the bundled demo in data/
+# stays the demo. The directory is gitignored.
+DEFAULT_WORKSPACE = "workspace"
 
-def _discover_models(url: str, key_env: str) -> list[str]:
-    """List the provider's chat models from the key alone."""
-    key = os.environ.get(key_env, "")
+DEFAULT_KEY_ENV = {
+    "curvebend": "CURVEBENDER_API_KEY",
+    "openai-compatible": "OPENAI_API_KEY",
+    "watsonx": "WATSONX_APIKEY",
+}
+
+BACKEND_FOR_PROVIDER = {
+    "curvebend": "openai_compatible",
+    "openai-compatible": "openai_compatible",
+    "watsonx": "watsonx",
+    "ollama": "ollama",
+}
+
+
+def default_key_env(provider: str) -> str:
+    """The key variable a provider uses when nothing is saved yet."""
+    return DEFAULT_KEY_ENV.get(provider, "")
+
+
+def saved_primary(root: Path) -> dict[str, Any]:
+    """The primary model saved by an earlier run: the first entry of models.json."""
+    if not models_path(root).is_file():
+        return {}
+    models = load_model_configs(root)
+    return dict(models[0]) if models else {}
+
+
+def saved_setup(root: Path, provider: str) -> dict[str, Any]:
+    """The saved primary, only when it belongs to the provider chosen now."""
+    primary = saved_primary(root)
+    if str(primary.get("backend", "")) != BACKEND_FOR_PROVIDER.get(provider):
+        return {}
+    label = str(primary.get("label", ""))
+    if label and not label.startswith(f"{provider}:"):
+        # curvebend and openai-compatible share a backend; their labels do not.
+        return {}
+    return primary
+
+
+def resolve_key_env(provider: str, explicit: str | None, root: Path | None = None) -> str:
+    """The key variable: explicit flag, else the saved one, else the provider default."""
+    if explicit:
+        return explicit
+    if root is not None:
+        saved = saved_setup(root, provider)
+        if saved.get("key_env"):
+            return str(saved["key_env"])
+    return default_key_env(provider)
+
+
+def saved_credential(root: Path, key_env: str) -> str:
+    """A key from the environment or the gitignored .env. It is never printed."""
+    if not key_env:
+        return ""
+    return env_value(key_env, root) or ""
+
+
+def saved_description(root: Path) -> str:
+    """The use case saved by an earlier run, so a rerun does not ask again."""
+    return load_use_case(root)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="run.py",
+        description="Ask three things, then build and run the OIC context study.",
+    )
+    parser.add_argument(
+        "--workspace",
+        default=DEFAULT_WORKSPACE,
+        help=f"where to put data/ and results/ (default: ./{DEFAULT_WORKSPACE})",
+    )
+    parser.add_argument("--description", help="use case in one paragraph")
+    parser.add_argument("--provider", help="curvebender | watsonx | ollama")
+    parser.add_argument("--model", help="model id")
+    parser.add_argument("--url", help="base URL for an OpenAI-compatible endpoint")
+    parser.add_argument("--key-env", help="environment variable that holds the key")
+    parser.add_argument("--project", help="watsonx project id")
+    parser.add_argument("--yes", action="store_true", help="no prompts; all values must be flags")
+    parser.add_argument("--skip-verify", action="store_true", help="save the model without a probe")
+    parser.add_argument("--cap-usd", type=float, default=2.0, help="hard cost cap per process")
+    parser.add_argument(
+        "--watsonx-test-model",
+        action="append",
+        dest="watsonx_test_model",
+        help="add a watsonx model to the WS4 sweep (repeatable)",
+    )
+    parser.add_argument("--watsonx-project")
+    parser.add_argument("--watsonx-key-env")
+    parser.add_argument("--watsonx-url")
+    return parser
+
+
+def _discover_models(url: str, key_env: str, workspace: Path | None = None) -> list[str]:
+    """List the provider's chat models from the saved key alone."""
+    key = saved_credential(workspace, key_env) if workspace is not None else env_value(key_env)
     if not key:
         return []
     request = urllib.request.Request(
@@ -135,7 +239,9 @@ def _resolve_watsonx_models(selection: str, available: list[str]) -> list[str]:
     return chosen
 
 
-def _list_watsonx_models(url: str, key_env: str, project: str) -> list[str]:
+def _list_watsonx_models(
+    url: str, key_env: str, project: str, workspace: Path | None = None
+) -> list[str]:
     """List the text models of the member's project, from the member's key.
 
     Nothing is assumed about the project: the list comes from
@@ -149,6 +255,7 @@ def _list_watsonx_models(url: str, key_env: str, project: str) -> list[str]:
             project=project,
             url=url,
             key_env=key_env,
+            workspace=workspace,
         )._token()
         request = urllib.request.Request(
             f"{url.rstrip('/')}/ml/v1/foundation_model_specs?version=2024-05-01",
@@ -210,39 +317,25 @@ def _provider(value: str) -> str | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="run.py",
-        description="Ask three things, then build and run the OIC context study.",
-    )
-    parser.add_argument("--workspace", default=".", help="where to put data/ and results/")
-    parser.add_argument("--description", help="use case in one paragraph")
-    parser.add_argument("--provider", help="curvebender | watsonx | ollama")
-    parser.add_argument("--model", help="model id")
-    parser.add_argument("--url", help="base URL for an OpenAI-compatible endpoint")
-    parser.add_argument("--key-env", help="environment variable that holds the key")
-    parser.add_argument("--project", help="watsonx project id")
-    parser.add_argument("--yes", action="store_true", help="no prompts; all values must be flags")
-    parser.add_argument("--skip-verify", action="store_true", help="save the model without a probe")
-    parser.add_argument("--cap-usd", type=float, default=2.0, help="hard cost cap per process")
-    parser.add_argument(
-        "--watsonx-test-model",
-        action="append",
-        dest="watsonx_test_model",
-        help="add a watsonx model to the WS4 sweep (repeatable)",
-    )
-    parser.add_argument("--watsonx-project")
-    parser.add_argument("--watsonx-key-env")
-    parser.add_argument("--watsonx-url")
-    args = parser.parse_args(argv)
+    args = build_parser().parse_args(argv)
 
     root = Path(args.workspace).expanduser().resolve()
     interactive = sys.stdin.isatty() and not args.yes
 
-    # 1/3 — the use case
-    description = args.description
+    # 1/3 — the use case. A rerun reuses the one saved with the workspace.
+    saved_text = saved_description(root)
+    description = args.description or saved_text
+    if not args.description and saved_text:
+        print(
+            f"Using the saved use case from {root / 'USE_CASE.md'} "
+            "(pass --description to replace it)."
+        )
     if not description:
         if not interactive:
-            print("missing --description", file=sys.stderr)
+            print(
+                "missing --description (and no saved USE_CASE.md in the workspace)",
+                file=sys.stderr,
+            )
             return 2
         description = _ask("1/3  Use case in one paragraph (decision, domain, evidence)")
         if not description.strip():
@@ -276,6 +369,8 @@ def main(argv: list[str] | None = None) -> int:
             print(NO_KEY_GUIDE)
         return 2
 
+    # A rerun reuses the saved endpoint, key variable, project and model.
+    saved = saved_setup(root, provider)
     url = args.url
     key_env = args.key_env
     project = args.project
@@ -285,9 +380,9 @@ def main(argv: list[str] | None = None) -> int:
     if provider == "curvebend":
         # The colleague has a key, not our wrapper script: the endpoint and the
         # default model are built in, and the model list comes from the key.
-        url = url or CURVEBEND_URL
-        key_env = key_env or "CURVEBENDER_API_KEY"
-        if not os.environ.get(key_env):
+        url = url or str(saved.get("base_url") or "") or CURVEBEND_URL
+        key_env = resolve_key_env(provider, key_env, root)
+        if not saved_credential(root, key_env):
             if not interactive:
                 print(f"missing credential: set {key_env}", file=sys.stderr)
                 print(NO_KEY_GUIDE, file=sys.stderr)
@@ -299,43 +394,49 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print("Stopped. Rerun and choose watsonx (2) or Ollama (4).")
                 return 2
-        ids = _discover_models(url, key_env)
+        ids = _discover_models(url, key_env, root)
         preferred_model = _pick_default(ids)
         if ids:
             print(f"     models available: {', '.join(ids[:8])}")
     elif provider == "openai-compatible":
+        url = url or str(saved.get("base_url") or "")
         if not url:
             if not interactive:
                 print("missing --url", file=sys.stderr)
                 return 2
             url = _ask("     Base URL (ends before /chat/completions)")
-        key_env = key_env or "CURVEBENDER_API_KEY"
-        if not os.environ.get(key_env):
+        key_env = resolve_key_env(provider, key_env, root)
+        if not saved_credential(root, key_env):
             if not interactive:
                 print(f"missing credential: set {key_env}", file=sys.stderr)
                 return 2
             credential = getpass.getpass(f"     {key_env}: ").strip()
     elif provider == "watsonx":
-        project = project or os.environ.get("WATSONX_PROJECT_ID")
+        project = (
+            project
+            or str(saved.get("project") or "")
+            or env_value("WATSONX_PROJECT_ID", root)
+            or ""
+        )
         if not project:
             if not interactive:
                 print("missing --project (or WATSONX_PROJECT_ID)", file=sys.stderr)
                 return 2
             project = _ask("     Project id")
-        key_env = key_env or "WATSONX_APIKEY"
-        if not os.environ.get(key_env):
+        key_env = resolve_key_env(provider, key_env, root)
+        if not saved_credential(root, key_env):
             if not interactive:
                 print(f"missing credential: set {key_env}", file=sys.stderr)
                 return 2
             credential = getpass.getpass(f"     {key_env}: ").strip()
-        url = url or "https://us-south.ml.cloud.ibm.com"
+        url = url or str(saved.get("url") or "") or "https://us-south.ml.cloud.ibm.com"
     else:
-        url = url or "http://localhost:11434"
+        url = url or str(saved.get("base_url") or "") or "http://localhost:11434"
 
-    # 3/3 — the model
+    # 3/3 — the model. The saved primary is the default, so Enter keeps it.
     model = args.model
     if not model:
-        default = preferred_model or DEFAULT_MODELS[provider]
+        default = preferred_model or str(saved.get("model") or "") or DEFAULT_MODELS[provider]
         if not interactive:
             if not default:
                 print("missing --model", file=sys.stderr)
@@ -368,27 +469,27 @@ def main(argv: list[str] | None = None) -> int:
     test_models = [str(item) for item in (args.watsonx_test_model or [])]
     watsonx_url = (
         args.watsonx_url
-        or os.environ.get("WATSONX_URL")
+        or env_value("WATSONX_URL", root)
         or "https://us-south.ml.cloud.ibm.com"
     )
     watsonx_key_env = args.watsonx_key_env or "WATSONX_APIKEY"
-    watsonx_project = args.watsonx_project or os.environ.get("WATSONX_PROJECT_ID")
+    watsonx_project = args.watsonx_project or env_value("WATSONX_PROJECT_ID", root)
     if interactive and provider != "watsonx":
         answer = input(
             "\n4/4  Add IBM watsonx.ai models to the WS4 sweep? [y/N] "
         ).strip().lower()
         if answer in {"y", "yes"}:
-            if not watsonx_project or not os.environ.get(watsonx_key_env):
+            if not watsonx_project or not saved_credential(root, watsonx_key_env):
                 print(WATSONX_GUIDE)
             if not watsonx_project:
                 watsonx_project = input("     watsonx project id: ").strip()
-            if not os.environ.get(watsonx_key_env):
+            if not saved_credential(root, watsonx_key_env):
                 watsonx_credential = getpass.getpass(f"     {watsonx_key_env}: ").strip()
                 if watsonx_credential:
                     save_credential(root, watsonx_key_env, watsonx_credential)
-            if watsonx_project and os.environ.get(watsonx_key_env):
+            if watsonx_project and saved_credential(root, watsonx_key_env):
                 available = _list_watsonx_models(
-                    watsonx_url, watsonx_key_env, watsonx_project
+                    watsonx_url, watsonx_key_env, watsonx_project, root
                 )
                 if available:
                     print("     watsonx text models in your project:")
@@ -411,7 +512,7 @@ def main(argv: list[str] | None = None) -> int:
         if not watsonx_project:
             print("watsonx models skipped: project id missing", file=sys.stderr)
             test_models = []
-        if test_models and not os.environ.get(watsonx_key_env):
+        if test_models and not saved_credential(root, watsonx_key_env):
             if interactive:
                 watsonx_credential = getpass.getpass(f"     {watsonx_key_env}: ").strip()
                 if watsonx_credential:
@@ -427,6 +528,7 @@ def main(argv: list[str] | None = None) -> int:
                     project=watsonx_project,
                     url=watsonx_url,
                     key_env=watsonx_key_env,
+                    workspace=root,
                 )._token()
             except Exception as exc:  # noqa: BLE001
                 print(
@@ -445,9 +547,10 @@ def main(argv: list[str] | None = None) -> int:
             save_model_configs(root, configs)
             print(f"     watsonx models added for WS4: {', '.join(test_models)}")
 
-    cases = list((root / "data" / "cases").glob("*.json"))
-    if not (root / "data" / "policy.json").is_file() or not cases:
-        print("Building the bed from the description ...")
+    bed_dir = root / "data"
+    cases = list((bed_dir / "cases").glob("*.json"))
+    if not (bed_dir / "policy.json").is_file() or not cases:
+        print(f"Building the bed in {bed_dir} from the description ...")
         generated = generate_bed(
             root,
             description,
@@ -459,16 +562,18 @@ def main(argv: list[str] | None = None) -> int:
             for problem in generated.get("errors", []):
                 print(f"  - {problem}", file=sys.stderr)
             print(
-                "Use a stronger model, or put data/cases/*.json and data/policy.json in place and rerun.",
+                f"Use a stronger model, or put cases and policy.json in {bed_dir} and rerun.",
                 file=sys.stderr,
             )
             return 1
+    else:
+        print(f"Using the saved bed in {bed_dir}.")
 
     cases = load_cases(root / "data")
     policy = load_policy(root / "data")
     key = answer_key(cases, policy)
     if interactive:
-        print("\nGenerated bed — review the data and the rules before the test:")
+        print("\nBed — review the data and the rules before the test:")
         print("  actions:", ", ".join(str(action) for action in policy.get("actions", [])))
         print("  rules:")
         for rule in sorted(policy.get("rules", []), key=lambda item: -float(item.get("priority", 0))):
@@ -483,7 +588,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         answer = input("\nRun WS1-WS4 on this bed? [Y/n] ").strip().lower()
         if answer not in {"", "y", "yes"}:
-            print("Stopped. The bed is in data/; edit it and run `python3 run.py` again.")
+            print(f"Stopped. The bed is in {bed_dir}; edit it and run `python3 run.py` again.")
             return 0
 
     print("Running WS1-WS4 ...")

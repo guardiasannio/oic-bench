@@ -15,8 +15,14 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .backends import CostTracker, WatsonxBackend, models_path
+from .backends import CostTracker, WatsonxBackend, load_model_configs, models_path
+from .util import env_value
 from .workspace import init_workspace
+
+USE_CASE_NOTE = (
+    "The frozen bed for this use case lives in `data/cases/` with its policy in "
+    "`data/policy.json`. The gold key is PROVISIONAL until a domain expert signs it."
+)
 
 ENV_EXAMPLE = """\
 # Copy to .env (gitignored). Never commit real keys.
@@ -45,6 +51,30 @@ def save_credential(root: Path, key_env: str, credential: str) -> None:
     _write_env(root, key_env, credential)
 
 
+def save_use_case(root: Path, description: str) -> None:
+    """Persist the use case so a rerun reuses it instead of asking again."""
+    (root / "USE_CASE.md").write_text(
+        "# Use case\n\n" + description.strip() + "\n\n" + USE_CASE_NOTE + "\n",
+        encoding="utf-8",
+    )
+
+
+def load_use_case(root: Path) -> str:
+    """Read the saved use-case paragraph, without the wizard's boilerplate."""
+    path = root / "USE_CASE.md"
+    if not path.is_file():
+        return ""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if USE_CASE_NOTE in text:
+        text = text.split(USE_CASE_NOTE, 1)[0]
+    lines = [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    return " ".join(lines).strip()
+
+
 def _write_env(root: Path, key: str, value: str) -> None:
     path = root / ".env"
     lines: list[str] = []
@@ -67,7 +97,13 @@ def _write_env(root: Path, key: str, value: str) -> None:
 
 
 def _write_models(root: Path, config: dict[str, Any] | None, keep_stub: bool) -> None:
-    models = []
+    """Write the primary model, keeping the WS4 sweep a previous run saved.
+
+    The first entry in ``models.json`` is the primary: it runs WS1-WS3. Every
+    later entry is part of the WS4 sweep. A rerun replaces the primary and keeps
+    the sweep, so models added for WS4 are not silently dropped.
+    """
+    models: list[dict[str, Any]] = []
     if keep_stub:
         models.append(
             {
@@ -79,6 +115,18 @@ def _write_models(root: Path, config: dict[str, Any] | None, keep_stub: bool) ->
         )
     if config:
         models.append(config)
+        existing = load_model_configs(root) if models_path(root).is_file() else []
+        names = {str(item.get("name")) for item in models}
+        for index, item in enumerate(existing):
+            if index == 0:
+                # The previous primary is replaced by the model chosen now.
+                continue
+            entry = dict(item)
+            name = str(entry.get("name"))
+            if name in names or str(entry.get("backend")) == "stub":
+                continue
+            models.append(entry)
+            names.add(name)
     path = models_path(root)
     path.write_text(
         json.dumps({"models": models}, indent=2, ensure_ascii=False) + "\n",
@@ -105,8 +153,10 @@ def _verify_ollama(url: str, model: str) -> str | None:
     return None
 
 
-def _verify_watsonx(key_env: str, project: str, url: str) -> str | None:
-    if not os.environ.get(key_env):
+def _verify_watsonx(
+    key_env: str, project: str, url: str, workspace: Path | None = None
+) -> str | None:
+    if not env_value(key_env, workspace):
         return f"{key_env} is empty"
     if not project:
         return "watsonx project id is empty"
@@ -117,6 +167,7 @@ def _verify_watsonx(key_env: str, project: str, url: str) -> str | None:
             project=project,
             url=url,
             key_env=key_env,
+            workspace=workspace,
         )
         token = backend._token()  # noqa: SLF001 - the wizard verifies the credential
     except Exception as exc:  # noqa: BLE001
@@ -124,8 +175,8 @@ def _verify_watsonx(key_env: str, project: str, url: str) -> str | None:
     return None if token else "IAM returned no token"
 
 
-def _verify_openai(url: str, key_env: str) -> str | None:
-    key = os.environ.get(key_env, "")
+def _verify_openai(url: str, key_env: str, workspace: Path | None = None) -> str | None:
+    key = env_value(key_env, workspace)
     if not key:
         return f"{key_env} is empty"
     try:
@@ -163,12 +214,7 @@ def run_setup(
             "Use case in one paragraph (decision, domain, evidence sources): "
         ).strip()
     if description:
-        (root / "USE_CASE.md").write_text(
-            "# Use case\n\n" + description.strip() + "\n\n"
-            "The frozen bed for this use case lives in `data/cases/` with its policy in "
-            "`data/policy.json`. The gold key is PROVISIONAL until a domain expert signs it.\n",
-            encoding="utf-8",
-        )
+        save_use_case(root, description)
 
     provider = provider or ("ollama" if yes else _ask("Provider (ollama/watsonx/openai-compatible/skip)", "ollama"))
     config: dict[str, Any] | None = None
@@ -220,7 +266,7 @@ def run_setup(
             "label": f"watsonx:{model}",
         }
         if not skip_verify:
-            verification = _verify_watsonx(key_env, project or "", url)
+            verification = _verify_watsonx(key_env, project or "", url, root)
 
     elif provider == "curvebend":
         # The colleague has the key, not our wrapper script. The endpoint and
@@ -243,7 +289,7 @@ def run_setup(
             "label": f"curvebend:{model}",
         }
         if not skip_verify:
-            verification = _verify_openai(url, key_env)
+            verification = _verify_openai(url, key_env, root)
 
     elif provider == "openai-compatible":
         if not url:
@@ -270,7 +316,7 @@ def run_setup(
             "label": f"openai-compatible:{model}",
         }
         if not skip_verify:
-            verification = _verify_openai(url, key_env)
+            verification = _verify_openai(url, key_env, root)
     else:
         raise ValueError(f"unknown provider: {provider}")
 

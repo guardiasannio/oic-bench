@@ -35,11 +35,21 @@ Then it builds the frozen bed, runs **WS1–WS4**, writes `reports/report.html`,
 results: the best context with its correct rate, the cost in dollars and tokens, and the report
 path.
 
+A run writes to `./workspace` by default, never into the bundled demo. `workspace/data/` holds the
+bed the run builds, `workspace/USE_CASE.md` the saved description, `workspace/.env` the credential
+(gitignored, mode 0600) and `workspace/models.json` the models. The demo in `data/` is left exactly
+as it is; `--workspace PATH` puts the run somewhere else.
+
+A rerun in the same workspace reuses `USE_CASE.md`, the key in `.env` and the saved models: it
+replaces only the primary model and keeps the models added to the WS4 sweep on the previous run.
+`--description` replaces the saved use case and regenerates nothing by itself: the frozen bed is
+kept, so edit `workspace/data/` when the bed must change.
+
 The credential is read with `getpass` and written only to a gitignored `.env` (mode 0600). It is
 never printed, logged or committed.
 
 If the model cannot produce a valid bed from the description, the script stops and says why; put
-`data/cases/*.json` and `data/policy.json` in place and rerun, or use a stronger model.
+`cases/*.json` and `policy.json` in `workspace/data/` and rerun, or use a stronger model.
 
 ## If you do not have a key yet
 
@@ -50,7 +60,7 @@ The script needs one model endpoint. If you have none:
 - **IBM watsonx.ai** — you need an IBM Cloud API key (`Manage → Access (IAM) → API keys`) and a
   watsonx.ai project id (`Projects → your project → Manage`). Choose provider `2`.
 - **OpenAI-compatible** — any endpoint that speaks `/chat/completions`; choose `3` and give its base
-  URL and key.
+  URL and key. The key variable defaults to `OPENAI_API_KEY`.
 - **Local Ollama** — install from <https://ollama.com>, run `ollama pull granite4.1:8b`, choose
   provider `4`. No key.
 - **No model at all** — see the flow on the bundled demo with the deterministic stub:
@@ -83,7 +93,8 @@ python3 -m oic_bench.cli all --yes
 ```
 
 On a terminal with no arguments, `oic-bench` offers a small interactive menu. With arguments, every
-command is flag-driven and scriptable. Use `--workspace PATH` to keep runs out of the repository.
+command is flag-driven and scriptable. The `oic-bench` CLI defaults to the current directory; use
+`--workspace PATH` to keep runs out of the repository. `python3 run.py` writes to `./workspace`.
 
 ### Real models
 

@@ -13,7 +13,7 @@ the README title and the CLI name should change with it. Recommendation: keep `o
 
 ## What to copy
 
-The release asset `oic-bench-0.1.0.tar.gz` (or `.zip`) contains one top-level directory,
+The release asset `oic-bench-0.1.1.tar.gz` (or `.zip`) contains one top-level directory,
 `oic-bench/`. Copy that directory into the root of the IBM repository:
 
 ```
@@ -26,6 +26,7 @@ oic-i-enterprise-context-advantage/
     WORKSTREAMS.md
     THANK-YOU.md
     EXECUTIVE-BRIEF.md
+    APPROACH.html
     examples/
     tests/
     data/

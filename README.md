@@ -13,13 +13,13 @@ does and does not support.
 - The bundled demo uses a deterministic `stub` backend. It is **plumbing, not evidence about a
   model**; the report labels it everywhere.
 
-One page for sponsors: [`EXECUTIVE-BRIEF.md`](EXECUTIVE-BRIEF.md).
+One page for sponsors: [`EXECUTIVE-BRIEF.md`](EXECUTIVE-BRIEF.md). Interactive walkthrough:
+[`APPROACH.html`](APPROACH.html) — the same case in four views, the as-of rule, WS1–WS4 and the first
+result.
 
 ## For the OIC team — one script, three answers
 
-You need Python 3.10+ and one model endpoint. You do **not** need OpenFabriq, our repository rules,
-our wiki, our CI or any internal tooling. Those are how this repository was built, not how you use
-it.
+You need Python 3.10+ and one model endpoint. Nothing else is required.
 
 ```bash
 python3 run.py
@@ -182,24 +182,13 @@ If a number is missing, the report says `not measured`, never zero.
 - **Physical AI — part substitution in kit assembly:** `examples/use-cases/physical-ai/`.
   A non-agricultural bed with `substitute` / `reject` / `escalate` and a missing process flow.
 
-## Provenance and review
-
-Source repository, factory, run and pull request: [`docs/PROVENANCE.md`](docs/PROVENANCE.md).
-Review comments belong on **this** repository, on PR #2 and issue #1 — not on another project's
-review thread.
-
-## Triage
-
-Apply the label `triage-oic-bench` to an issue. The triage agent reproduces it, adds a failing test,
-fixes it at the root, runs `bash scripts/check.sh`, and opens a pull request. A triage that cannot
-reproduce stops and says so.
-
 ## A thank-you
 
 This repository is a small thank-you to the OIC team at the end of 2026. Read
 [`THANK-YOU.md`](THANK-YOU.md). The worked example is
-[`examples/use-cases/physical-ai/report.html`](examples/use-cases/physical-ai/report.html): six
-cases, one local model, WS2 measured and WS3 partial. The key stays provisional.
+[`examples/use-cases/physical-ai/report.html`](examples/use-cases/physical-ai/report.html): the bed
+has seven cases; the committed report is an earlier six-case run with one local model. WS2 is
+measured and WS3 is partial. The key stays provisional.
 
 ## License
 

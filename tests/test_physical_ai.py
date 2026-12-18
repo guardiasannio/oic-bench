@@ -3,7 +3,9 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
+from oic_bench.asof import eligible_records
 from oic_bench.bed import answer_key, load_cases, load_policy, validate_bed
+from oic_bench.representations import build_representation
 from oic_bench.topologies import RUNNERS, TOPOLOGIES
 
 DATA = Path(__file__).resolve().parent.parent / "examples" / "use-cases" / "physical-ai"
@@ -101,6 +103,17 @@ class PhysicalAIUseCaseTests(unittest.TestCase):
         key = answer_key([case], policy)
         self.assertEqual(key["agreement_rate"], 1.0)
         self.assertEqual(key["cases"]["metric-case"]["decision"], "escalate")
+
+    def test_wiki_and_graph_keep_the_ecn_note_and_the_selected_rule(self) -> None:
+        cases = load_cases(DATA)
+        policy = load_policy(DATA)
+        case = next(item for item in cases if item["id"] == "pa-007-ecn-plant-restriction")
+        records = eligible_records(case["records"], case["decision_at"])
+        wiki = build_representation("C_wiki", case, policy, records)
+        graph = build_representation("D_graph", case, policy, records)
+        self.assertIn("Plant P2 only", wiki.text)
+        self.assertIn("selected | true", graph.text)
+        self.assertIn("shadowed_by", graph.text)
 
     def test_the_nine_topologies_are_registered(self) -> None:
         self.assertEqual(len(TOPOLOGIES), 9)

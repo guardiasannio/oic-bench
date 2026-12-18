@@ -429,6 +429,7 @@ def cmd_all(args: argparse.Namespace) -> int:
     print(f"  ablation/placebo {counts.get('ablation', 0) + counts.get('placebo', 0)} run(s)")
     print(f"best ws2 context: {result['best_context']}")
     _print_manifests(result["manifests"])
+    print(f"story: {result.get('story', 'not generated')}")
     print(f"report: {result['report']}")
     return 0
 

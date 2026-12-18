@@ -20,8 +20,8 @@ committed six-case run:
 | always_escalate (baseline) | 4/6 |
 | rules engine (circular) | 6/6 |
 
-Six cases and one model give a direction, not a conclusion. WS2 is measured; WS3 is partial; WS4 is
-not run.
+Six cases and one model show a direction; they do not support a conclusion. WS2 is measured; WS3 is
+partial; WS4 is not run.
 
 **What it does not claim.**
 - The key is `PROVISIONAL`; no domain expert has signed it.
@@ -38,8 +38,8 @@ python3 run.py
 ```
 
 Three answers: the use case, the provider and key, the model. It builds WS1–WS4, writes
-`reports/report.html`, and prints the best context, the cost and the report path. No OpenFabriq, no
-repository governance, no CI.
+`reports/report.html`, and prints the best context, the cost and the report path. Nothing else needs
+to be installed.
 
 **Why it matters.** Every number has a run directory, a manifest and a fingerprint. A partial run
 says partial. A failed run is kept. That is the part a distinguished engineer can check.

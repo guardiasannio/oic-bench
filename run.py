@@ -7,8 +7,8 @@ It asks for (1) the use case, (2) the provider and API key, (3) the model.
 Then it builds the frozen bed, runs WS1-WS4, writes reports/report.html and
 prints three results: best context, cost, report path.
 
-No OpenFabriq, no repository governance, no CI and no internal tooling are
-needed. Python 3.10+ and one model endpoint are enough.
+Nothing else needs to be installed. Python 3.10+ and one model endpoint
+are enough.
 """
 
 from __future__ import annotations
@@ -211,7 +211,8 @@ def main(argv: list[str] | None = None) -> int:
     print("RESULT")
     print(f"1. Best context: {best} — {correct:.0f}/{n_cases:.0f} correct")
     print(f"2. Cost: ${cost:.4f} — {tokens:.0f} tokens — {len(runs)} runs")
-    print(f"3. Report: {result['report']}")
+    print(f"3. Story: {result.get('story', result['report'])}")
+    print(f"   Metrics report: {result['report']}")
     return 0
 
 

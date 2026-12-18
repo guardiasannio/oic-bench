@@ -26,3 +26,6 @@ build/
 
 # distribution archives
 dist/
+
+# generated artifact twin
+APPROACH.artifact.html

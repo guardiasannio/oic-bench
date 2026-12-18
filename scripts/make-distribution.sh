@@ -14,12 +14,13 @@ mkdir -p "$DEST" "$ROOT/dist"
 # The team-facing package: no OpenFabriq, no Git history, no runtime artifacts.
 cp -R "$ROOT/oic_bench" "$DEST/"
 cp "$ROOT/run.py" "$ROOT/pyproject.toml" "$ROOT/README.md" "$ROOT/WORKSTREAMS.md" \
-   "$ROOT/THANK-YOU.md" "$ROOT/EXECUTIVE-BRIEF.md" "$ROOT/CONTRIBUTING.md" "$ROOT/LICENSE" \
-   "$ROOT/.gitignore" "$ROOT/.env.example" "$ROOT/.pre-commit-config.yaml" "$DEST/"
+   "$ROOT/THANK-YOU.md" "$ROOT/EXECUTIVE-BRIEF.md" "$ROOT/APPROACH.html" \
+   "$ROOT/CONTRIBUTING.md" "$ROOT/LICENSE" "$ROOT/.gitignore" "$ROOT/.env.example" \
+   "$ROOT/.pre-commit-config.yaml" "$DEST/"
 
 mkdir -p "$DEST/scripts" "$DEST/docs" "$DEST/examples" "$DEST/tests" "$DEST/data"
 cp "$ROOT/scripts/check.sh" "$ROOT/scripts/check_secrets.py" "$DEST/scripts/"
-cp "$ROOT/docs/oic-bench-spec.md" "$ROOT/docs/PROVENANCE.md" "$DEST/docs/"
+cp "$ROOT/docs/oic-bench-spec.md" "$DEST/docs/"
 cp -R "$ROOT/examples/." "$DEST/examples/"
 cp -R "$ROOT/tests/." "$DEST/tests/"
 cp -R "$ROOT/data/cases" "$DEST/data/cases"

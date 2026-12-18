@@ -41,6 +41,29 @@ never printed, logged or committed.
 If the model cannot produce a valid bed from the description, the script stops and says why; put
 `data/cases/*.json` and `data/policy.json` in place and rerun, or use a stronger model.
 
+## If you do not have a key yet
+
+The script needs one model endpoint. If you have none:
+
+- **IBM CurveBend** — ask the OIC team for a key and set `CURVEBENDER_API_KEY`, or paste it when the
+  script asks.
+- **IBM watsonx.ai** — you need an IBM Cloud API key (`Manage → Access (IAM) → API keys`) and a
+  watsonx.ai project id (`Projects → your project → Manage`). Choose provider `2`.
+- **OpenAI-compatible** — any endpoint that speaks `/chat/completions`; choose `3` and give its base
+  URL and key.
+- **Local Ollama** — install from <https://ollama.com>, run `ollama pull granite4.1:8b`, choose
+  provider `4`. No key.
+- **No model at all** — see the flow on the bundled demo with the deterministic stub:
+
+  ```bash
+  python3 -m oic_bench.cli init
+  python3 -m oic_bench.cli all --yes
+  ```
+
+  It is plumbing, not evidence about a model.
+
+At the provider question, answer `5` to print these options. A missing key prints them again.
+
 ## Quickstart (contributors)
 
 ```bash

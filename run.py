@@ -74,6 +74,25 @@ DEFAULT_MODELS = {
     "ollama": "granite4.1:8b",
 }
 
+NO_KEY_GUIDE = """\
+No model key yet?
+  1. IBM CurveBend: ask the OIC team for a key; set CURVEBENDER_API_KEY, or paste it when asked.
+  2. IBM watsonx.ai: you need an IBM Cloud API key and a watsonx.ai project id.
+     - API key: IBM Cloud -> Manage -> Access (IAM) -> API keys.
+     - Project: watsonx.ai -> Projects -> open or create a project; copy its project id.
+  3. OpenAI-compatible: any endpoint that speaks /chat/completions; give its base URL and key.
+  4. Local Ollama: install from https://ollama.com, then `ollama pull granite4.1:8b`.
+  5. No model at all: see the flow on the bundled demo with the deterministic stub:
+     python3 -m oic_bench.cli init && python3 -m oic_bench.cli all --yes
+"""
+
+WATSONX_GUIDE = """\
+watsonx.ai needs two things:
+  - an IBM Cloud API key: IBM Cloud -> Manage -> Access (IAM) -> API keys.
+  - a watsonx.ai project id: watsonx.ai -> Projects -> your project -> Manage -> copy the project id.
+If you have neither, answer N; the run continues on the primary model.
+"""
+
 
 def _discover_models(url: str, key_env: str) -> list[str]:
     """List the provider's chat models from the key alone."""
@@ -238,15 +257,23 @@ def main(argv: list[str] | None = None) -> int:
         if not interactive:
             print("missing --provider", file=sys.stderr)
             return 2
-        print("2/3  Provider")
-        print("     1. IBM CurveBend (key only)")
-        print("     2. IBM watsonx.ai")
-        print("     3. Another OpenAI-compatible endpoint")
-        print("     4. Local Ollama")
-        provider_raw = _ask("     choice", "1")
+        while True:
+            print("2/3  Provider")
+            print("     1. IBM CurveBend (key only)")
+            print("     2. IBM watsonx.ai")
+            print("     3. Another OpenAI-compatible endpoint")
+            print("     4. Local Ollama")
+            print("     5. I do not have a key yet; show the options")
+            provider_raw = _ask("     choice", "1")
+            if provider_raw.strip() == "5":
+                print(NO_KEY_GUIDE)
+                continue
+            break
     provider = _provider(provider_raw)
     if provider is None:
         print(f"unknown provider: {provider_raw}", file=sys.stderr)
+        if provider_raw.strip() == "5":
+            print(NO_KEY_GUIDE)
         return 2
 
     url = args.url
@@ -263,10 +290,15 @@ def main(argv: list[str] | None = None) -> int:
         if not os.environ.get(key_env):
             if not interactive:
                 print(f"missing credential: set {key_env}", file=sys.stderr)
+                print(NO_KEY_GUIDE, file=sys.stderr)
                 return 2
+            print(NO_KEY_GUIDE)
             credential = getpass.getpass(f"     {key_env}: ").strip()
             if credential:
                 os.environ[key_env] = credential
+            else:
+                print("Stopped. Rerun and choose watsonx (2) or Ollama (4).")
+                return 2
         ids = _discover_models(url, key_env)
         preferred_model = _pick_default(ids)
         if ids:
@@ -346,6 +378,8 @@ def main(argv: list[str] | None = None) -> int:
             "\n4/4  Add IBM watsonx.ai models to the WS4 sweep? [y/N] "
         ).strip().lower()
         if answer in {"y", "yes"}:
+            if not watsonx_project or not os.environ.get(watsonx_key_env):
+                print(WATSONX_GUIDE)
             if not watsonx_project:
                 watsonx_project = input("     watsonx project id: ").strip()
             if not os.environ.get(watsonx_key_env):

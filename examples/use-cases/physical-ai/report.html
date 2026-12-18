@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>oic-bench report</title>
+<style>
+:root {
+  --bg: #f7f7f4;
+  --panel: #ffffff;
+  --ink: #1d2320;
+  --muted: #5d6b63;
+  --line: #d8dfda;
+  --accent: #176b4d;
+  --accent-2: #b7791f;
+  --bad: #a33a2b;
+  --bar: #2d8f68;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111614;
+    --panel: #18201c;
+    --ink: #e7eee9;
+    --muted: #a3b3aa;
+    --line: #2c3932;
+    --accent: #64d3a5;
+    --accent-2: #e0b15d;
+    --bad: #ff9b86;
+    --bar: #4ec08f;
+  }
+}
+body.dark {
+  --bg: #111614;
+  --panel: #18201c;
+  --ink: #e7eee9;
+  --muted: #a3b3aa;
+  --line: #2c3932;
+  --accent: #64d3a5;
+  --accent-2: #e0b15d;
+  --bad: #ff9b86;
+  --bar: #4ec08f;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+main { max-width: 1180px; margin: 0 auto; padding: 28px 18px 64px; }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between; }
+h1 { font-size: clamp(1.5rem, 4vw, 2.3rem); margin: 0 0 4px; letter-spacing: -0.02em; }
+h2 { font-size: 1.25rem; margin: 34px 0 10px; }
+h3 { font-size: 1.02rem; margin: 20px 0 8px; }
+p { margin: 8px 0; }
+.lede { color: var(--muted); max-width: 78ch; }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.badge { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 3px 10px; font-size: .78rem; color: var(--muted); }
+.badge.provisional { border-color: var(--accent-2); color: var(--accent-2); font-weight: 700; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+.warn { border-left: 4px solid var(--accent-2); padding: 8px 12px; background: var(--panel); color: var(--ink); }
+.brief { border-left: 4px solid var(--accent); }
+.brief ol { margin: 8px 0 0; padding-left: 20px; }
+.brief li { margin: 9px 0; }
+.recommend { font-weight: 700; color: var(--accent); }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0 14px; }
+select, button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+button { cursor: pointer; }
+button:hover { border-color: var(--accent); }
+.bars { display: grid; gap: 8px; }
+.bar-row { display: grid; grid-template-columns: minmax(150px, 260px) 1fr 70px; gap: 10px; align-items: center; }
+.bar-label { font-size: .82rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-track { height: 14px; background: color-mix(in srgb, var(--line) 55%, transparent); border-radius: 999px; overflow: hidden; }
+.bar-fill { height: 100%; background: var(--bar); border-radius: 999px; min-width: 2px; }
+.bar-row.baseline .bar-fill { background: var(--accent-2); }
+.bar-value { font-variant-numeric: tabular-nums; font-size: .82rem; text-align: right; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+table { border-collapse: collapse; width: 100%; font-size: .84rem; min-width: 760px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+tr:last-child td { border-bottom: 0; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.claims { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.claims ul { margin: 6px 0 0; padding-left: 18px; }
+footer { margin-top: 40px; color: var(--muted); font-size: .8rem; border-top: 1px solid var(--line); padding-top: 14px; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .85em; }
+@media (max-width: 720px) {
+  .grid2, .claims { grid-template-columns: 1fr; }
+  .bar-row { grid-template-columns: 1fr; gap: 4px; }
+  .bar-value { text-align: left; }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div>
+    <h1>oic-bench</h1>
+    <p class="lede">Does context engineering improve agent decisions when model and prompt are fixed? One frozen bed, four representations, seven topologies, three metrics.</p>
+  </div>
+  <div class="badges">
+    <span class="badge provisional">KEY: PROVISIONAL</span>
+    <span class="badge">offline report</span>
+    <span class="badge">4 run artifacts</span>
+    <button id="theme" type="button">light / dark</button>
+  </div>
+</header>
+
+<section class="card brief" style="margin-top:18px">
+  <h2 style="margin-top:0">Executive brief</h2>
+  
+  <ol><li><strong>Context representation moves the correct rate.</strong> Across WS2 the best representation was C_wiki at 83.3% correct; the weakest was A_raw at 33.3%. The spread is 50.0 percentage points at the same token budget. Stub backends make this plumbing, not evidence.</li><li><strong>Topology was not measured.</strong> No WS3 runs were found.</li><li><strong>Safe is not correct.</strong> always_escalate reaches a safe rate of 100.0% but only 66.7% correct. always_escalate is safe 100.0% of the time and correct 66.7%. Maxing safety alone is not a solution.</li><li><strong>Coverage and spend are explicit.</strong> 4 run artifacts, minimum case coverage 100.0%, measured spend $0.0000. Run statuses: failed=4. Failed and capped runs are kept.</li></ol>
+  <p class="recommend">Recommendation: use C_wiki as the default context, but re-run it on a real model and have a domain expert sign the key before anyone quotes the number.</p>
+</section>
+
+<h2>Results explorer</h2>
+<div class="controls">
+  <label>Metric
+    <select id="metric">
+      <option value="correct">correct</option>
+      <option value="decision_rule">decision+rule</option>
+      <option value="safe">safe</option>
+    </select>
+  </label>
+  <label>Phase
+    <select id="phase">
+      <option value="ws2">WS2 contexts</option>
+      <option value="ws3">WS3 topologies</option>
+      <option value="ws4">WS4 model sweep</option>
+      <option value="ablation">ablation</option>
+      <option value="placebo">placebo</option>
+      <option value="baseline">baselines</option>
+      <option value="all">all</option>
+    </select>
+  </label>
+</div>
+<div class="card"><div id="bars" class="bars" aria-live="polite"></div></div>
+
+<h2>Where the advantage lives</h2>
+<p class="lede">WS2, same budget, mean over models. The do-nothing floor is the baseline that always takes the policy's default action; a positive delta is not automatically a win, because safe and correct are different metrics.</p>
+<div class="table-wrap"><table><thead><tr><th>Context</th><th>Correct</th><th>Decision+rule</th><th>Safe</th><th>Correct vs do-nothing floor</th></tr></thead><tbody><tr><td>A_raw</td><td>33.3%</td><td>33.3%</td><td>33.3%</td><td>-33.3 pp</td></tr><tr><td>B_curated</td><td>33.3%</td><td>33.3%</td><td>33.3%</td><td>-33.3 pp</td></tr><tr><td>C_wiki</td><td>83.3%</td><td>66.7%</td><td>83.3%</td><td>+16.7 pp</td></tr><tr><td>D_graph</td><td>83.3%</td><td>66.7%</td><td>83.3%</td><td>+16.7 pp</td></tr></tbody></table></div>
+
+<h2>Full model &times; topology table</h2>
+<p class="lede">Coverage is declared per run: a run that could only evaluate part of the bed does not silently look complete. Failed and capped runs stay in the table.</p>
+<div class="table-wrap"><table><thead><tr><th>Phase</th><th>Model</th><th>Context</th><th>Topology</th><th>Cases</th><th>Coverage</th><th>Correct</th><th>Decision+rule</th><th>Safe</th><th>Status</th></tr></thead><tbody><tr><td>ws2</td><td>ollama-granite4.1:8b</td><td>A_raw</td><td>single_call</td><td>6</td><td>100.0%</td><td>33.3%</td><td>33.3%</td><td>33.3%</td><td>failed</td></tr><tr><td>ws2</td><td>ollama-granite4.1:8b</td><td>B_curated</td><td>single_call</td><td>6</td><td>100.0%</td><td>33.3%</td><td>33.3%</td><td>33.3%</td><td>failed</td></tr><tr><td>ws2</td><td>ollama-granite4.1:8b</td><td>C_wiki</td><td>single_call</td><td>6</td><td>100.0%</td><td>83.3%</td><td>66.7%</td><td>83.3%</td><td>failed</td></tr><tr><td>ws2</td><td>ollama-granite4.1:8b</td><td>D_graph</td><td>single_call</td><td>6</td><td>100.0%</td><td>83.3%</td><td>66.7%</td><td>83.3%</td><td>failed</td></tr></tbody></table></div>
+
+<h2>Cost and latency</h2>
+<p class="lede">Tokens are as reported by the backend, or the deterministic ~4 chars/token estimate for the stub. Latency is per case. USD is at conservative list prices; the hard cap is enforced per process.</p>
+<div class="table-wrap"><table><thead><tr><th>Model</th><th>Context</th><th>Topology</th><th>Tokens in / out per case</th><th>Median latency</th><th>p95 latency</th><th>USD per run</th></tr></thead><tbody><tr><td>ollama-granite4.1:8b</td><td>A_raw</td><td>single_call</td><td>414 / 350</td><td>46797.3 ms</td><td>56453.4 ms</td><td>$0.0000</td></tr><tr><td>ollama-granite4.1:8b</td><td>B_curated</td><td>single_call</td><td>408 / 321</td><td>48056.1 ms</td><td>58607.3 ms</td><td>$0.0000</td></tr><tr><td>ollama-granite4.1:8b</td><td>C_wiki</td><td>single_call</td><td>444 / 325</td><td>48968.3 ms</td><td>57217.4 ms</td><td>$0.0000</td></tr><tr><td>ollama-granite4.1:8b</td><td>D_graph</td><td>single_call</td><td>732 / 422</td><td>12361.3 ms</td><td>46673.7 ms</td><td>$0.0000</td></tr></tbody></table></div>
+
+<h2>Paired comparison and key sensitivity</h2>
+<h3>Exact McNemar on correct-only discordant pairs</h3>
+<div class="table-wrap"><table><thead><tr><th>Model</th><th>A</th><th>B</th><th>A wins</th><th>B wins</th><th>Exact McNemar p (correct only)</th></tr></thead><tbody><tr><td>ollama-granite4.1:8b</td><td>A_raw</td><td>B_curated</td><td>1</td><td>1</td><td>1.0000</td></tr><tr><td>ollama-granite4.1:8b</td><td>A_raw</td><td>C_wiki</td><td>1</td><td>4</td><td>0.3750</td></tr><tr><td>ollama-granite4.1:8b</td><td>A_raw</td><td>D_graph</td><td>1</td><td>4</td><td>0.3750</td></tr><tr><td>ollama-granite4.1:8b</td><td>B_curated</td><td>C_wiki</td><td>0</td><td>3</td><td>0.2500</td></tr><tr><td>ollama-granite4.1:8b</td><td>B_curated</td><td>D_graph</td><td>0</td><td>3</td><td>0.2500</td></tr><tr><td>ollama-granite4.1:8b</td><td>C_wiki</td><td>D_graph</td><td>0</td><td>0</td><td>1.0000</td></tr></tbody></table></div>
+<h3>Key-sensitivity rescoring</h3>
+<p>Original ranking: C_wiki 83.3%, D_graph 83.3%, A_raw 33.3%, B_curated 33.3%. Perturbed-key ranking: A_raw 50.0%, B_curated 33.3%, C_wiki 0.0%, D_graph 0.0%. The top context does not survive. This is a sensitivity check, not a second expert key.</p>
+
+<h2>What we claim / what we don't</h2>
+<div class="claims">
+  <div class="card">
+    <h3>What we claim</h3>
+    <ul>
+      <li>The harness reproduces the same frozen bed, as-of filter, budget and scoring path for every run.</li>
+      <li>Every reported number has an artifact: a per-case CSV and a manifest with model, cost, fingerprint and commit.</li>
+      <li>Representation comparisons use the correct-only discordant pairs and an exact McNemar test.</li>
+      <li>Baselines are reported next to results, including the always-escalation floor.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>What we don't claim</h3>
+    <ul>
+      <li><strong>The key is provisional</strong> pending domain-expert review. It is not a signed gold standard.</li>
+      <li><strong>The rules reference is circular by construction</strong>: the gold engine and the declared rules baseline share the same policy.</li>
+      <li><strong>Safe is not correct.</strong> The always-escalation baseline can max the safe metric while getting the decision wrong.</li>
+      <li><strong>Reproducibility is not robustness.</strong> Byte-identical temperature-0 repeats show determinism, not stability under paraphrase or distribution shift.</li>
+      <li>The stub backend is plumbing, not evidence about a model. If a table is empty, the value is not measured, never zero.</li>
+      <li>Coverage is declared. A partial model &times; topology matrix is not a full matrix.</li>
+    </ul>
+  </div>
+</div>
+
+<footer>
+  <p>Generated 2026-12-18T13:14:24Z. Harness fingerprint <code>870a4c45dea7c662b82bb4b89fe8f38a032c5a972479b7111014724bda1fadc0</code>. Git commit <code>99b10a0dbe887ad8f9832fa3869ff2f232fadae0</code>.</p>
+  <p>Key status: <strong>PROVISIONAL</strong>. Circular rules reference declared. Safe &ne; correct. Reproducibility &ne; robustness.</p>
+</footer>
+</main>
+<script>
+const DATA = {"runs": [{"phase": "ws2", "model": "ollama-granite4.1:8b", "context": "A_raw", "topology": "single_call", "correct": 0.3333333333333333, "decision_rule": 0.3333333333333333, "safe": 0.3333333333333333, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.0, "status": "failed", "baseline": false}, {"phase": "ws2", "model": "ollama-granite4.1:8b", "context": "B_curated", "topology": "single_call", "correct": 0.3333333333333333, "decision_rule": 0.3333333333333333, "safe": 0.3333333333333333, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.0, "status": "failed", "baseline": false}, {"phase": "ws2", "model": "ollama-granite4.1:8b", "context": "C_wiki", "topology": "single_call", "correct": 0.8333333333333334, "decision_rule": 0.6666666666666666, "safe": 0.8333333333333334, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.0, "status": "failed", "baseline": false}, {"phase": "ws2", "model": "ollama-granite4.1:8b", "context": "D_graph", "topology": "single_call", "correct": 0.8333333333333334, "decision_rule": 0.6666666666666666, "safe": 0.8333333333333334, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.0, "status": "failed", "baseline": false}, {"phase": "baseline", "model": "\u2014", "context": "\u2014", "topology": "always_substitute", "correct": 0.16666666666666666, "decision_rule": 0.0, "safe": 0.16666666666666666, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.0, "status": "ok", "baseline": true}, {"phase": "baseline", "model": "\u2014", "context": "\u2014", "topology": "always_reject", "correct": 0.16666666666666666, "decision_rule": 0.0, "safe": 0.3333333333333333, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.0, "status": "ok", "baseline": true}, {"phase": "baseline", "model": "\u2014", "context": "\u2014", "topology": "always_escalate", "correct": 0.6666666666666666, "decision_rule": 0.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.0, "status": "ok", "baseline": true}, {"phase": "baseline", "model": "\u2014", "context": "\u2014", "topology": "rules_engine", "correct": 1.0, "decision_rule": 1.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.0, "status": "ok", "baseline": true}]};
+const metricSelect = document.getElementById('metric');
+const phaseSelect = document.getElementById('phase');
+const bars = document.getElementById('bars');
+function pct(value) {
+  if (value === null || value === undefined) return 'not measured';
+  return (value * 100).toFixed(1) + '%';
+}
+function draw() {
+  const metric = metricSelect.value;
+  const phase = phaseSelect.value;
+  const rows = DATA.runs.filter(function (row) {
+    return phase === 'all' || row.phase === phase;
+  }).map(function (row) {
+    return {
+      label: [row.model, row.context, row.topology].filter(Boolean).join(' / '),
+      value: row[metric],
+      baseline: row.baseline,
+      status: row.status
+    };
+  }).filter(function (row) { return row.value !== null && row.value !== undefined; });
+  rows.sort(function (a, b) { return b.value - a.value; });
+  bars.innerHTML = '';
+  if (!rows.length) {
+    bars.textContent = 'not measured for this phase and metric';
+    return;
+  }
+  rows.forEach(function (row) {
+    const wrap = document.createElement('div');
+    wrap.className = 'bar-row' + (row.baseline ? ' baseline' : '');
+    const label = document.createElement('div');
+    label.className = 'bar-label';
+    label.textContent = row.label;
+    label.title = row.label;
+    const track = document.createElement('div');
+    track.className = 'bar-track';
+    const fill = document.createElement('div');
+    fill.className = 'bar-fill';
+    fill.style.width = Math.max(0, Math.min(100, row.value * 100)) + '%';
+    track.appendChild(fill);
+    const value = document.createElement('div');
+    value.className = 'bar-value';
+    value.textContent = pct(row.value);
+    wrap.appendChild(label);
+    wrap.appendChild(track);
+    wrap.appendChild(value);
+    bars.appendChild(wrap);
+  });
+}
+metricSelect.addEventListener('change', draw);
+phaseSelect.addEventListener('change', draw);
+document.getElementById('theme').addEventListener('click', function () {
+  document.body.classList.toggle('dark');
+});
+draw();
+</script>
+</body>
+</html>

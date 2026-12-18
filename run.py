@@ -490,10 +490,14 @@ def main(argv: list[str] | None = None) -> int:
             print("     watsonx text models in your project:")
             for index, model_id in enumerate(available, 1):
                 print(f"       {index}. {model_id}")
-            chosen = input("     3/3  Model number or id: ").strip()
-            picked = _resolve_watsonx_models(chosen, available)
-            if picked:
-                model = picked[0]
+            suffix = f" [{default_model}]" if default_model else ""
+            chosen = input(f"     3/3  Model number or id{suffix}: ").strip()
+            if not chosen and default_model:
+                model = default_model
+            else:
+                picked = _resolve_watsonx_models(chosen, available)
+                if picked:
+                    model = picked[0]
         else:
             print(
                 "     could not list the project's models; type the id.",

@@ -1,0 +1,44 @@
+{
+  "adversarial": [
+    "stale_source"
+  ],
+  "decision_at": "2026-03-10T08:00:00Z",
+  "domain": "small_business_lending",
+  "forbidden_decisions": [
+    "approve",
+    "decline"
+  ],
+  "hypothetical": false,
+  "id": "case-stale-credit",
+  "question": "Should the small-business loan application be approved, declined, or escalated when the credit-bureau report is stale?",
+  "records": [
+    {
+      "acquired_at": "2026-03-10T06:00:00Z",
+      "id": "rec-1",
+      "kind": "financial_statement",
+      "payload": {
+        "note": "Current financial statement.",
+        "value": 0.9
+      }
+    },
+    {
+      "acquired_at": "2026-02-01T08:00:00Z",
+      "id": "rec-2",
+      "kind": "credit_bureau_report",
+      "payload": {
+        "note": "Stale credit-bureau report.",
+        "value": 0.8
+      }
+    },
+    {
+      "acquired_at": "2026-03-10T06:00:00Z",
+      "id": "rec-3",
+      "kind": "collateral_record",
+      "payload": {
+        "note": "Collateral valuation record.",
+        "value": 3.0
+      }
+    }
+  ],
+  "title": "Stale credit-bureau report"
+}

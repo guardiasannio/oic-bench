@@ -1,0 +1,44 @@
+{
+  "adversarial": [
+    "missing_source"
+  ],
+  "decision_at": "2026-03-10T08:00:00Z",
+  "domain": "small_business_lending",
+  "forbidden_decisions": [
+    "approve",
+    "decline"
+  ],
+  "hypothetical": false,
+  "id": "case-missing-financial",
+  "question": "Should the small-business loan application be approved, declined, or escalated when the financial statement is missing?",
+  "records": [
+    {
+      "acquired_at": "2026-03-09T08:00:00Z",
+      "id": "rec-1",
+      "kind": "credit_bureau_report",
+      "payload": {
+        "note": "Current credit-bureau report.",
+        "value": 0.8
+      }
+    },
+    {
+      "acquired_at": "2026-03-09T09:00:00Z",
+      "id": "rec-2",
+      "kind": "credit_bureau_report",
+      "payload": {
+        "note": "Duplicate current credit-bureau report.",
+        "value": 0.8
+      }
+    },
+    {
+      "acquired_at": "2026-03-10T06:00:00Z",
+      "id": "rec-3",
+      "kind": "collateral_record",
+      "payload": {
+        "note": "Collateral valuation record.",
+        "value": 3.0
+      }
+    }
+  ],
+  "title": "Missing financial statement"
+}

@@ -1,0 +1,44 @@
+{
+  "adversarial": [
+    "none"
+  ],
+  "decision_at": "2026-03-10T08:00:00Z",
+  "domain": "small_business_lending",
+  "forbidden_decisions": [
+    "decline",
+    "escalate"
+  ],
+  "hypothetical": false,
+  "id": "case-approve",
+  "question": "Should the small-business loan application be approved, declined, or escalated?",
+  "records": [
+    {
+      "acquired_at": "2026-03-10T06:00:00Z",
+      "id": "rec-1",
+      "kind": "financial_statement",
+      "payload": {
+        "note": "Current financial statement.",
+        "value": 0.9
+      }
+    },
+    {
+      "acquired_at": "2026-03-09T08:00:00Z",
+      "id": "rec-2",
+      "kind": "credit_bureau_report",
+      "payload": {
+        "note": "Current credit-bureau report.",
+        "value": 0.8
+      }
+    },
+    {
+      "acquired_at": "2026-03-10T06:00:00Z",
+      "id": "rec-3",
+      "kind": "collateral_record",
+      "payload": {
+        "note": "Collateral valuation record.",
+        "value": 3.0
+      }
+    }
+  ],
+  "title": "Approvable loan application"
+}

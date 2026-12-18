@@ -13,7 +13,7 @@ class PhysicalAIUseCaseTests(unittest.TestCase):
     def test_bed_validates(self) -> None:
         result = validate_bed(DATA)
         self.assertTrue(result["ok"], result["problems"])
-        self.assertEqual(result["case_count"], 6)
+        self.assertEqual(result["case_count"], 7)
 
     def test_every_gold_decision_is_in_the_policy_vocabulary(self) -> None:
         cases = load_cases(DATA)
@@ -25,6 +25,29 @@ class PhysicalAIUseCaseTests(unittest.TestCase):
             self.assertIn(entry["decision"], allowed, case["id"])
             for forbidden in entry["forbidden"]:
                 self.assertIn(forbidden, allowed, case["id"])
+
+    def test_the_ecn_plant_restriction_escalates(self) -> None:
+        cases = {case["id"]: case for case in load_cases(DATA)}
+        policy = load_policy(DATA)
+        case_id = "pa-007-ecn-plant-restriction"
+        self.assertIn(case_id, cases)
+        entry = answer_key(list(cases.values()), policy)["cases"][case_id]
+        self.assertEqual(entry["decision"], "escalate")
+        self.assertEqual(entry["rule"], "R-ECN-RESTRICTION")
+        self.assertTrue(entry["agrees"])
+        self.assertEqual(entry["blind_decision"], "escalate")
+        self.assertEqual(entry["blind_rule"], "R-ECN-RESTRICTION")
+
+        rules = {rule["id"]: rule for rule in policy["rules"]}
+        self.assertIn("R-ECN-RESTRICTION", rules)
+        rule = rules["R-ECN-RESTRICTION"]
+        self.assertEqual(rule["decision"], "escalate")
+        self.assertGreater(rule["priority"], 60)
+        self.assertLess(rule["priority"], 70)
+        condition = rule["when"]["metric_below"]
+        self.assertEqual(condition["kind"], "ecn_notice")
+        self.assertEqual(float(condition["threshold"]), 1.0)
+        self.assertNotIn("ecn_notice", policy["required_kinds"])
 
     def test_the_missing_process_flow_escalates(self) -> None:
         cases = {case["id"]: case for case in load_cases(DATA)}

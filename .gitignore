@@ -22,3 +22,4 @@ build/
 /prereg/
 /models.json
 /data/derived/
+/.oic-bench-check.*

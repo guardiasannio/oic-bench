@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -106,6 +107,76 @@ class RunScriptTests(unittest.TestCase):
             run._provider_from_config({"backend": "ollama"}), "ollama"
         )
         self.assertEqual(run._provider_from_config(None), "")
+
+
+class WorkspaceDefaultTests(unittest.TestCase):
+    def test_a_run_builds_in_the_workspace_and_leaves_the_bundled_demo_alone(self) -> None:
+        data = Path(__file__).resolve().parent.parent / "data"
+        with tempfile.TemporaryDirectory() as tmp:
+            clone = Path(tmp) / "clone"
+            clone.mkdir()
+            demo = clone / "data"
+            (demo / "cases").mkdir(parents=True)
+            demo_files = {
+                demo / "policy.json": (data / "policy.json").read_bytes(),
+                **{
+                    demo / "cases" / case.name: case.read_bytes()
+                    for case in (data / "cases").glob("*.json")
+                },
+            }
+            for path, content in demo_files.items():
+                path.write_bytes(content)
+
+            calls: dict[str, object] = {}
+
+            def fake_generate_bed(root, description, model_name=None, replace=False):
+                target = Path(root) / "data"
+                (target / "cases").mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(data / "policy.json", target / "policy.json")
+                for case in (data / "cases").glob("*.json"):
+                    shutil.copyfile(case, target / "cases" / case.name)
+                calls["bed_root"] = Path(root)
+                return {"ok": True}
+
+            def fake_run_all(root, **kwargs):
+                calls["run_root"] = Path(root)
+                return {
+                    "summary": {"runs": []},
+                    "best_context": "D_graph",
+                    "report": str(Path(root) / "reports" / "report.html"),
+                    "story": str(Path(root) / "reports" / "story.md"),
+                }
+
+            current = Path.cwd()
+            os.chdir(clone)
+            try:
+                with mock.patch.object(run, "generate_bed", fake_generate_bed), mock.patch.object(
+                    run, "run_all", fake_run_all
+                ):
+                    code = run.main(
+                        [
+                            "--yes",
+                            "--description",
+                            "Decide whether a pump needs service.",
+                            "--provider",
+                            "4",
+                            "--model",
+                            "fake-model",
+                            "--skip-verify",
+                        ]
+                    )
+            finally:
+                os.chdir(current)
+
+            self.assertEqual(code, 0)
+            workspace = (clone / "workspace").resolve()
+            self.assertEqual(calls.get("bed_root"), workspace)
+            self.assertEqual(calls.get("run_root"), workspace)
+            self.assertTrue((workspace / "data" / "policy.json").is_file())
+            for path, content in demo_files.items():
+                self.assertEqual(
+                    path.read_bytes(), content, f"the demo file {path} was overwritten"
+                )
 
 
 if __name__ == "__main__":

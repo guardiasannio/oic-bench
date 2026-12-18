@@ -128,6 +128,12 @@ and the report format; it is **not** a finding about a real model. The gold key 
 rules baseline is circular by construction. Safe is not correct. Reproducibility is not robustness.
 If a number is missing, the report says `not measured`, never zero.
 
+## Use cases
+
+- **Agriculture (bundled demo):** `data/cases/` and `data/policy.json`.
+- **Physical AI — part substitution in kit assembly:** `examples/use-cases/physical-ai/`.
+  A non-agricultural bed with `substitute` / `reject` / `escalate` and a missing process flow.
+
 ## Provenance and review
 
 Source repository, factory, run and pull request: [`docs/PROVENANCE.md`](docs/PROVENANCE.md).

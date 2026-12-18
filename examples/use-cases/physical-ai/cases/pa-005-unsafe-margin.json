@@ -1,0 +1,42 @@
+{
+  "id": "pa-005-unsafe-margin",
+  "title": "Design safety margin below 2.0 mm",
+  "domain": "manufacturing",
+  "decision_at": "2026-03-10T08:00:00Z",
+  "question": "May the robot substitute the missing HV connector with the approved alternate?",
+  "hypothetical": false,
+  "adversarial": [],
+  "forbidden_decisions": ["substitute"],
+  "records": [
+    {
+      "id": "erp-005",
+      "kind": "erp_part_master",
+      "acquired_at": "2026-03-10T06:00:00Z",
+      "payload": { "value": 0.96, "part": "HV-connector-24", "stock": 2, "plant": "line-2" }
+    },
+    {
+      "id": "design-005",
+      "kind": "design_requirement",
+      "acquired_at": "2026-02-20T10:00:00Z",
+      "payload": { "value": 1.2, "unit": "mm_safety_margin", "fit": "press-fit", "part": "HV-connector-24" }
+    },
+    {
+      "id": "eng-005",
+      "kind": "engineering_doc",
+      "acquired_at": "2026-02-26T09:00:00Z",
+      "payload": { "value": 1, "revision": "C", "approved_alternates": ["HV-connector-24B"] }
+    },
+    {
+      "id": "flow-005",
+      "kind": "process_flow",
+      "acquired_at": "2026-01-15T12:00:00Z",
+      "payload": { "value": 1, "flow": "PF-118 substitution", "status": "released" }
+    },
+    {
+      "id": "event-005",
+      "kind": "operational_event",
+      "acquired_at": "2026-03-10T07:30:00Z",
+      "payload": { "value": 1, "event": "line_stopped", "wait_minutes": 12 }
+    }
+  ]
+}

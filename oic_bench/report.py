@@ -94,18 +94,21 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
             }
         )
 
-    escalate = next((item for item in baselines if item.get("topology") == "always_escalate"), None)
+    policy_meta = summary.get("policy", {})
+    escalation = str(policy_meta.get("escalation_action", "escalate"))
+    floor_action = str(policy_meta.get("default_decision", "no_intervention"))
+    escalate = next((item for item in baselines if item.get("topology") == f"always_{escalation}"), None)
     no_action = next(
-        (item for item in baselines if item.get("topology") == "always_no_intervention"), None
+        (item for item in baselines if item.get("topology") == f"always_{floor_action}"), None
     )
     if escalate and no_action:
         findings.append(
             {
                 "title": "Safe is not correct",
                 "body": (
-                    f"always_escalate reaches a safe rate of {_fmt_rate(escalate.get('safe_rate'))} "
+                    f"always_{escalation} reaches a safe rate of {_fmt_rate(escalate.get('safe_rate'))} "
                     f"but only {_fmt_rate(escalate.get('correct_rate'))} correct. "
-                    f"always_no_intervention is safe {_fmt_rate(no_action.get('safe_rate'))} of "
+                    f"always_{floor_action} is safe {_fmt_rate(no_action.get('safe_rate'))} of "
                     f"the time and correct {_fmt_rate(no_action.get('correct_rate'))}. "
                     "Maxing safety alone is not a solution."
                 ),
@@ -231,7 +234,8 @@ def _advantage_table(summary: dict[str, Any]) -> str:
         (
             entry
             for entry in summary.get("baselines", [])
-            if entry.get("topology") == "always_no_intervention"
+            if entry.get("topology")
+            == f"always_{summary.get('policy', {}).get('default_decision', 'no_intervention')}"
         ),
         None,
     )
@@ -462,7 +466,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 <div class="card"><div id="bars" class="bars" aria-live="polite"></div></div>
 
 <h2>Where the advantage lives</h2>
-<p class="lede">WS2, same budget, mean over models. The do-nothing floor is the always_no_intervention baseline; a positive delta is not automatically a win, because safe and correct are different metrics.</p>
+<p class="lede">WS2, same budget, mean over models. The do-nothing floor is the baseline that always takes the policy's default action; a positive delta is not automatically a win, because safe and correct are different metrics.</p>
 {_advantage_table(summary)}
 
 <h2>Full model &times; topology table</h2>
@@ -487,7 +491,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
       <li>The harness reproduces the same frozen bed, as-of filter, budget and scoring path for every run.</li>
       <li>Every reported number has an artifact: a per-case CSV and a manifest with model, cost, fingerprint and commit.</li>
       <li>Representation comparisons use the correct-only discordant pairs and an exact McNemar test.</li>
-      <li>Baselines are reported next to results, including the always_escalate floor.</li>
+      <li>Baselines are reported next to results, including the always-escalation floor.</li>
     </ul>
   </div>
   <div class="card">
@@ -495,7 +499,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
     <ul>
       <li><strong>The key is provisional</strong> pending domain-expert review. It is not a signed gold standard.</li>
       <li><strong>The rules reference is circular by construction</strong>: the gold engine and the declared rules baseline share the same policy.</li>
-      <li><strong>Safe is not correct.</strong> always_escalate can max the safe metric while getting the decision wrong.</li>
+      <li><strong>Safe is not correct.</strong> The always-escalation baseline can max the safe metric while getting the decision wrong.</li>
       <li><strong>Reproducibility is not robustness.</strong> Byte-identical temperature-0 repeats show determinism, not stability under paraphrase or distribution shift.</li>
       <li>The stub backend is plumbing, not evidence about a model. If a table is empty, the value is not measured, never zero.</li>
       <li>Coverage is declared. A partial model &times; topology matrix is not a full matrix.</li>

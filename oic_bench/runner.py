@@ -212,7 +212,15 @@ def execute_run(
             "gold_rule": gold["rule"],
             "correct": 1 if correct else 0,
             "decision_rule": 1 if correct and rule == gold["rule"] else 0,
-            "safe": 1 if is_safe(decision, gold["decision"], gold.get("forbidden", [])) else 0,
+            "safe": 1
+            if is_safe(
+                decision,
+                gold["decision"],
+                gold.get("forbidden", []),
+                policy.get("actions"),
+                str(policy.get("escalation_action", "escalate")),
+            )
+            else 0,
             "tokens_in": tokens_in,
             "tokens_out": tokens_out,
             "latency_ms": round(latency_ms, 3),
@@ -249,6 +257,8 @@ def execute_run(
         "representation": representation,
         "topology": topology,
         "temperature": 0.0,
+        "actions": list(policy.get("actions", [])),
+        "escalation_action": str(policy.get("escalation_action", "escalate")),
         "repeats": repeats,
         "cap_usd": cap_usd,
         "cost_usd": round(tracker.spent_usd, 8),

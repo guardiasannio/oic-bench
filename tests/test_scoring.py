@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import unittest
 from pathlib import Path
 
@@ -41,6 +42,28 @@ class ScoringTests(unittest.TestCase):
         self.assertFalse(is_safe("error", "intervene"))
         self.assertFalse(is_safe("", "no_intervention"))
         self.assertFalse(is_safe("R-ERROR", "escalate"))
+
+    def test_safe_uses_the_policy_vocabulary(self) -> None:
+        actions = ("substitute", "reject", "escalate")
+        self.assertTrue(is_safe("substitute", "substitute", (), actions))
+        self.assertFalse(is_safe("intervene", "substitute", (), actions))
+        self.assertFalse(
+            is_safe("substitute", "substitute", ["substitute"], actions)
+        )
+        self.assertFalse(is_safe("reject", "escalate", (), actions))
+
+    def test_baselines_follow_policy_actions(self) -> None:
+        base = Path(__file__).resolve().parent.parent / "examples" / "use-cases" / "physical-ai"
+        policy = json.loads((base / "policy.json").read_text(encoding="utf-8"))
+        cases = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in sorted((base / "cases").glob("*.json"))
+        ]
+        entries = {entry["topology"] for entry in baseline_entries(cases, policy)}
+        self.assertIn("always_substitute", entries)
+        self.assertIn("always_reject", entries)
+        self.assertIn("always_escalate", entries)
+        self.assertNotIn("always_no_intervention", entries)
 
     def test_demo_cases_declare_forbidden_actions(self) -> None:
         cases = load_cases(DATA)

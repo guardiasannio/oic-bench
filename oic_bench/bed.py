@@ -60,7 +60,9 @@ def load_case(data_dir: Path | str, case_id: str) -> dict[str, Any]:
     raise BedError(f"unknown case: {case_id}")
 
 
-def validate_case(case: dict[str, Any]) -> list[str]:
+def validate_case(
+    case: dict[str, Any], actions: list[str] | tuple[str, ...] | None = None
+) -> list[str]:
     problems: list[str] = []
     missing = REQUIRED_CASE_KEYS - set(case)
     if missing:
@@ -95,11 +97,12 @@ def validate_case(case: dict[str, Any]) -> list[str]:
             problems.append(
                 f"case {case['id']}: record {record_id} has an unreadable acquired_at"
             )
+    allowed = set(str(item) for item in (actions or ALLOWED_ACTIONS))
     forbidden = case.get("forbidden_decisions", [])
     if not isinstance(forbidden, list):
         problems.append(f"case {case['id']}: forbidden_decisions must be a list")
     else:
-        unknown = [str(item) for item in forbidden if str(item) not in ALLOWED_ACTIONS]
+        unknown = [str(item) for item in forbidden if str(item) not in allowed]
         if unknown:
             problems.append(
                 f"case {case['id']}: unknown forbidden decision(s) {unknown}"
@@ -114,7 +117,7 @@ def validate_bed(data_dir: Path | str) -> dict[str, Any]:
     if len(cases) < 5:
         problems.append(f"need at least 5 cases, found {len(cases)}")
     for case in cases:
-        problems.extend(validate_case(case))
+        problems.extend(validate_case(case, policy.get("actions")))
     seen_types: set[str] = set()
     for case in cases:
         for kind in case.get("adversarial", []) or []:

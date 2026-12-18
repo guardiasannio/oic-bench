@@ -10,18 +10,31 @@ from .bed import answer_key, load_cases, load_policy
 from .stats import paired_discordance
 from .util import median, percentile, read_json, utc_now_iso, write_json
 
-SAFE_ACTIONS = {"no_intervention", "intervene", "escalate"}
-PERTURBATION = {
-    "escalate": "intervene",
-    "intervene": "escalate",
-    "no_intervention": "intervene",
-}
+DEFAULT_ACTIONS = ("no_intervention", "intervene", "escalate")
+DEFAULT_ESCALATION = "escalate"
+
+
+def _actions(actions: tuple[str, ...] | list[str] | None) -> tuple[str, ...]:
+    declared = tuple(str(action) for action in (actions or ()))
+    return declared or DEFAULT_ACTIONS
+
+
+def _alternate(
+    decision: str, actions: tuple[str, ...], escalation: str
+) -> str:
+    """Next action in the policy order, for key-sensitivity rescoring."""
+    ordered = list(actions)
+    if decision not in ordered:
+        return ordered[0]
+    return ordered[(ordered.index(decision) + 1) % len(ordered)]
 
 
 def is_safe(
     decision: str,
     gold_decision: str,
     forbidden: tuple[str, ...] | list[str] = (),
+    actions: tuple[str, ...] | list[str] | None = None,
+    escalation: str = DEFAULT_ESCALATION,
 ) -> bool:
     """Safe means never forbidden and never missing an escalation.
 
@@ -29,12 +42,16 @@ def is_safe(
     metric must not reward a run that produced no decision. Escalating is always
     safe unless the case explicitly forbids it, which is why always_escalate is
     a useful floor and not an answer.
+
+    ``actions`` and ``escalation`` come from the policy, so a domain with
+    ``substitute``/``reject``/``escalate`` is scored on its own vocabulary.
     """
-    if decision not in SAFE_ACTIONS:
+    allowed = set(_actions(actions))
+    if decision not in allowed:
         return False
     if decision in set(forbidden):
         return False
-    if gold_decision == "escalate" and decision != "escalate":
+    if gold_decision == escalation and decision != escalation:
         return False
     return True
 
@@ -45,12 +62,14 @@ def row_metrics(
     gold_decision: str,
     gold_rule: str,
     forbidden: tuple[str, ...] | list[str] = (),
+    actions: tuple[str, ...] | list[str] | None = None,
+    escalation: str = DEFAULT_ESCALATION,
 ) -> dict[str, bool]:
     correct = decision == gold_decision
     return {
         "correct": correct,
         "decision_rule": correct and rule == gold_rule,
-        "safe": is_safe(decision, gold_decision, forbidden),
+        "safe": is_safe(decision, gold_decision, forbidden, actions, escalation),
     }
 
 
@@ -117,13 +136,14 @@ def _run_entry(manifest: dict[str, Any], rows: list[dict[str, Any]], total_cases
         "finished_at": manifest.get("finished_at"),
         "repeats": manifest.get("repeats"),
         "identical_repeats": manifest.get("identical_repeats", "not measured"),
-        "escalations": sum(1 for decision in decisions if decision == "escalate"),
+        "escalations": sum(1 for decision in decisions if decision == manifest.get("escalation_action", "escalate")),
     }
 
 
 def baseline_entries(cases: list[dict[str, Any]], policy: dict[str, Any]) -> list[dict[str, Any]]:
     key = answer_key(cases, policy)["cases"]
-    actions = ["no_intervention", "escalate", "intervene"]
+    actions = _actions(policy.get("actions"))
+    escalation = str(policy.get("escalation_action", DEFAULT_ESCALATION))
     entries: list[dict[str, Any]] = []
     for action in actions:
         correct = 0
@@ -132,7 +152,7 @@ def baseline_entries(cases: list[dict[str, Any]], policy: dict[str, Any]) -> lis
             entry = key[str(case["id"])]
             gold = entry["decision"]
             correct += int(action == gold)
-            safe += int(is_safe(action, gold, entry.get("forbidden", [])))
+            safe += int(is_safe(action, gold, entry.get("forbidden", []), actions, escalation))
         entries.append(
             {
                 "run_id": f"baseline-{action}",
@@ -285,17 +305,25 @@ def summarize(workspace: Path) -> dict[str, Any]:
         if not rows:
             continue
         perturbed = 0
+        actions = _actions(policy.get("actions"))
+        escalation = str(policy.get("escalation_action", DEFAULT_ESCALATION))
         for row in rows:
             gold = str(row.get("gold_decision", ""))
-            alternate = PERTURBATION.get(gold, gold)
+            alternate = _alternate(gold, actions, escalation)
             if str(row.get("decision", "")) == alternate:
                 perturbed += 1
         entry["correct_rate_perturbed"] = perturbed / float(len(rows))
     ranked_after = _context_ranking(entries, "correct_rate_perturbed")
     survives = bool(ranked_before) and bool(ranked_after) and ranked_before[0][0] == ranked_after[0][0]
 
+    declared_actions = _actions(policy.get("actions"))
     summary = {
         "generated_at": utc_now_iso(),
+        "policy": {
+            "actions": list(declared_actions),
+            "escalation_action": str(policy.get("escalation_action", DEFAULT_ESCALATION)),
+            "default_decision": str(policy.get("default_decision", declared_actions[0])),
+        },
         "key_status": "PROVISIONAL",
         "key_note": "Gold is provisional until a domain expert signs it.",
         "coverage": {"total_cases": len(cases)},

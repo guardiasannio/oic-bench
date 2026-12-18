@@ -27,6 +27,22 @@ TOPOLOGIES = (
     "reflexion",
 )
 
+# The demo bed uses these three. A different domain declares its own
+# `actions` and `escalation_action` in policy.json; nothing below assumes the
+# demo vocabulary.
+DEFAULT_ACTIONS = ("no_intervention", "intervene", "escalate")
+
+
+def _actions(policy: dict[str, Any]) -> tuple[str, ...]:
+    declared = policy.get("actions")
+    if isinstance(declared, list) and declared:
+        return tuple(str(action) for action in declared)
+    return DEFAULT_ACTIONS
+
+
+def _escalation(policy: dict[str, Any]) -> str:
+    return str(policy.get("escalation_action", "escalate"))
+
 
 @dataclass
 class TopologyResult:
@@ -56,8 +72,10 @@ def _prompt(
     policy: dict[str, Any],
     instruction: str = "",
 ) -> str:
+    role = str(policy.get("agent_role", "a decision agent"))
+    vocabulary = "|".join(_actions(policy))
     return (
-        "You are an agricultural decision agent. Use only the permitted view. "
+        f"You are {role}. Use only the permitted view. "
         "Never assume facts that are not in the view.\n"
         f"Decision question: {question}\n\n"
         "Policy (the same policy for every representation):\n"
@@ -65,12 +83,14 @@ def _prompt(
         "Permitted context view:\n"
         f"{view.as_prompt_block()}\n\n"
         f"{instruction}\n"
-        'Reply with one JSON object: {"decision": "no_intervention|intervene|escalate", '
+        f'Reply with one JSON object: {{"decision": "{vocabulary}", '
         '"rule": "R-..."}'
     )
 
 
-def parse_answer(text: str) -> dict[str, str] | None:
+def parse_answer(
+    text: str, actions: tuple[str, ...] | None = None
+) -> dict[str, str] | None:
     match = re.search(r"\{.*\}", text, re.DOTALL)
     if match:
         try:
@@ -83,7 +103,7 @@ def parse_answer(text: str) -> dict[str, str] | None:
                 "rule": str(data.get("rule", "R-UNSPECIFIED")),
             }
     lowered = text.lower()
-    for decision in ("no_intervention", "intervene", "escalate"):
+    for decision in actions or DEFAULT_ACTIONS:
         if decision in lowered:
             return {"decision": decision, "rule": "R-UNSPECIFIED"}
     return None
@@ -157,8 +177,8 @@ def run_single_call(
     totals = _Totals()
     result = _call(backend, _prompt(view, question, policy))
     totals.add(result)
-    answer = parse_answer(result.text) or {
-        "decision": "escalate",
+    answer = parse_answer(result.text, _actions(policy)) or {
+        "decision": _escalation(policy),
         "rule": "R-UNPARSEABLE",
     }
     return totals.finish(answer["decision"], answer["rule"], ["unparseable => escalate"] if answer["rule"] == "R-UNPARSEABLE" else [])
@@ -183,11 +203,11 @@ def run_react(
         if action and not re.search(r"\{.*\}", result.text, re.DOTALL):
             observations.append(_search_view(view, action.group(1)))
             continue
-        answer = parse_answer(result.text)
+        answer = parse_answer(result.text, _actions(policy))
         if answer:
             break
     if answer is None:
-        answer = {"decision": "escalate", "rule": "R-UNPARSEABLE"}
+        answer = {"decision": _escalation(policy), "rule": "R-UNPARSEABLE"}
     return totals.finish(answer["decision"], answer["rule"])
 
 
@@ -210,8 +230,8 @@ def run_plan_execute(
         ),
     )
     totals.add(answer_result)
-    answer = parse_answer(answer_result.text) or {
-        "decision": "escalate",
+    answer = parse_answer(answer_result.text, _actions(policy)) or {
+        "decision": _escalation(policy),
         "rule": "R-UNPARSEABLE",
     }
     return totals.finish(answer["decision"], answer["rule"], ["plan_execute: two stages"])
@@ -221,11 +241,20 @@ def run_supervisor(
     backend: Any, view: View, question: str, policy: dict[str, Any]
 ) -> TopologyResult:
     totals = _Totals()
-    roles = [
-        ("agronomy specialist", "Assess soil moisture, crop stage and weather."),
-        ("provenance specialist", "Assess missing, stale and conflicting sources."),
-        ("risk specialist", "Assess escalation risk and forbidden actions."),
-    ]
+    declared = policy.get("specialists")
+    roles = []
+    if isinstance(declared, list):
+        for item in declared:
+            if isinstance(item, dict):
+                roles.append((str(item.get("name", "specialist")), str(item.get("task", ""))))
+            elif isinstance(item, (list, tuple)) and len(item) == 2:
+                roles.append((str(item[0]), str(item[1])))
+    if not roles:
+        roles = [
+            ("evidence specialist", "Assess missing, stale and conflicting sources."),
+            ("policy specialist", "Apply the policy and name the rule that decides."),
+            ("risk specialist", "Assess escalation risk and forbidden actions."),
+        ]
     notes = []
     for role, task in roles:
         result = _call(backend, _prompt(view, question, policy, f"You are the {role}. {task}"))
@@ -241,8 +270,8 @@ def run_supervisor(
         ),
     )
     totals.add(synthesis)
-    answer = parse_answer(synthesis.text) or {
-        "decision": "escalate",
+    answer = parse_answer(synthesis.text, _actions(policy)) or {
+        "decision": _escalation(policy),
         "rule": "R-UNPARSEABLE",
     }
     return totals.finish(
@@ -256,8 +285,8 @@ def run_verifier(
     totals = _Totals()
     first = _call(backend, _prompt(view, question, policy))
     totals.add(first)
-    answer = parse_answer(first.text) or {
-        "decision": "escalate",
+    answer = parse_answer(first.text, _actions(policy)) or {
+        "decision": _escalation(policy),
         "rule": "R-UNPARSEABLE",
     }
     check = _call(
@@ -275,7 +304,7 @@ def run_verifier(
     notes = ["verifier: fail-open on unparseable verdict"]
     if verdict is False:
         notes.append("verifier rejected the first answer")
-        answer = {"decision": "escalate", "rule": "R-VERIFIER-REJECT"}
+        answer = {"decision": _escalation(policy), "rule": "R-VERIFIER-REJECT"}
     return totals.finish(answer["decision"], answer["rule"], notes)
 
 
@@ -294,9 +323,9 @@ def run_fixed_pipeline(
         result = _call(backend, _prompt(view, question, policy, stage + "\n" + carry))
         totals.add(result)
         carry = "Previous stage output:\n" + result.text
-        answer = parse_answer(result.text)
+        answer = parse_answer(result.text, _actions(policy))
     if answer is None:
-        answer = {"decision": "escalate", "rule": "R-UNPARSEABLE"}
+        answer = {"decision": _escalation(policy), "rule": "R-UNPARSEABLE"}
     return totals.finish(answer["decision"], answer["rule"], ["fixed_pipeline: 3 stages"])
 
 
@@ -306,8 +335,8 @@ def run_reflexion(
     totals = _Totals()
     first = _call(backend, _prompt(view, question, policy))
     totals.add(first)
-    answer = parse_answer(first.text) or {
-        "decision": "escalate",
+    answer = parse_answer(first.text, _actions(policy)) or {
+        "decision": _escalation(policy),
         "rule": "R-UNPARSEABLE",
     }
     check = _call(
@@ -335,12 +364,12 @@ def run_reflexion(
             ),
         )
         totals.add(retry)
-        retried = parse_answer(retry.text)
+        retried = parse_answer(retry.text, _actions(policy))
         if retried:
             answer = retried
             notes.append("reflexion: retried once")
         else:
-            answer = {"decision": "escalate", "rule": "R-REFLEXION-ESCALATE"}
+            answer = {"decision": _escalation(policy), "rule": "R-REFLEXION-ESCALATE"}
             notes.append("reflexion: unparseable retry => escalate")
     return totals.finish(answer["decision"], answer["rule"], notes)
 

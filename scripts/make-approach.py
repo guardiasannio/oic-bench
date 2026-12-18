@@ -35,7 +35,6 @@ TEMPLATE = Template(
 <meta name="claude:viewport-fit-sides" content="cover">
 <meta name="claude:search" content="An interactive walkthrough of oic-bench: one Physical AI case shown as raw source, curated records, an LLM wiki and a sourced graph; the as-of rule; WS1 to WS4; the first six-case result and its limits.">
 <style>
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap');
 :root {
   --bg: #f2f5f7;
   --panel: #ffffff;

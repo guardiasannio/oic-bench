@@ -36,7 +36,6 @@ TEMPLATE = Template(
 <title>$title</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap');
 :root {
   --bg: #f2f5f7; --panel: #ffffff; --ink: #111820; --muted: #53616d;
   --line: #d5dde4; --accent: #1d4f7a; --accent-2: #0b6b4f; --warn: #8a4b00;

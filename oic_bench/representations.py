@@ -186,17 +186,15 @@ def build_wiki(
         if latest is None:
             continue
         payload = latest.get("payload", {})
-        value = payload.get("value")
-        extra = ""
-        if value is not None:
+        parts: list[str] = []
+        if "value" in payload:
             unit = payload.get("unit", "")
-            extra = f" value {value} {unit}".rstrip()
-        stage = payload.get("stage")
-        if stage:
-            extra += f" stage {stage}"
-        summary = payload.get("summary")
-        if summary:
-            extra += f" ({summary})"
+            parts.append(f"value {payload['value']} {unit}".strip())
+        for key in sorted(payload):
+            if key in {"value", "unit"}:
+                continue
+            parts.append(f"{key} {payload[key]}")
+        extra = (" " + "; ".join(parts)) if parts else ""
         lines.append(
             f"- {kind} (source {latest.get('id')}, acquired {latest.get('acquired_at')}):{extra}"
         )
@@ -252,12 +250,10 @@ def build_graph(
             state = "stale" if limit is not None and age > float(limit) else "fresh"
         lines.append(_triple(f"record:{source}", "freshness", state, source))
         payload = record.get("payload", {})
-        if "value" in payload:
+        for key in sorted(payload, key=str):
             lines.append(
-                _triple(f"case:{case_id}", f"{kind}_value", str(payload["value"]), source)
+                _triple(f"case:{case_id}", f"{kind}_{key}", str(payload[key]), source)
             )
-        if "stage" in payload:
-            lines.append(_triple(f"case:{case_id}", "crop_stage", str(payload["stage"]), source))
     for kind in features["missing"]:
         lines.append(_triple(f"case:{case_id}", "missing_source", kind))
     for kind in features["stale"]:
@@ -267,9 +263,18 @@ def build_graph(
     if features.get("hypothetical"):
         lines.append(_triple(f"case:{case_id}", "question_type", "hypothetical"))
     if include_rule_nodes:
-        for rule in applicable_rules(case, policy):
-            lines.append(_triple(f"rule:{rule.get('id')}", "applies", "true"))
-            lines.append(_triple(f"rule:{rule.get('id')}", "decision", str(rule.get("decision"))))
+        rules = applicable_rules(case, policy)
+        selected = str(rules[0].get("id")) if rules else ""
+        for index, rule in enumerate(rules):
+            rule_id = str(rule.get("id"))
+            lines.append(_triple(f"rule:{rule_id}", "priority", str(rule.get("priority"))))
+            lines.append(_triple(f"rule:{rule_id}", "applies", "true"))
+            lines.append(
+                _triple(f"rule:{rule_id}", "selected", "true" if index == 0 else "false")
+            )
+            if index > 0:
+                lines.append(_triple(f"rule:{rule_id}", "shadowed_by", selected))
+            lines.append(_triple(f"rule:{rule_id}", "decision", str(rule.get("decision"))))
     included = [str(record.get("id")) for record in ordered]
     return _view("D_graph", "\n".join(lines), included)
 

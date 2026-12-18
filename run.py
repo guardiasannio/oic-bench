@@ -7,8 +7,8 @@ It asks for (1) the use case, (2) the provider and API key, (3) the model.
 Then it builds the frozen bed, runs WS1-WS4, writes reports/report.html and
 prints three results: best context, cost, report path.
 
-No OpenFabriq, no repository governance, no CI and no internal tooling are
-needed. Python 3.10+ and one model endpoint are enough.
+Nothing else needs to be installed. Python 3.10+ and one model endpoint
+are enough.
 """
 
 from __future__ import annotations

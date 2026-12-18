@@ -469,6 +469,84 @@ def run_placebo(
     return manifests
 
 
+def run_ws1(workspace: Path) -> dict[str, Any]:
+    """WS1 — build and test the frozen bed, with a manifest like every run.
+
+    No model is called. The bed is the input every later workstream shares, so
+    it gets its own run directory and its own PASS/FAIL record.
+    """
+    workspace = workspace.resolve()
+    from .workspace import bed_build, bed_test
+
+    build = bed_build(workspace)
+    test = bed_test(workspace)
+    status = "ok" if build.get("ok") and test.get("ok") else "failed"
+    run_id = f"ws1-bed-{_stamp()}"
+    run_dir = _unique_run_dir(workspace / "results", run_id)
+    run_dir.mkdir(parents=True, exist_ok=False)
+    cases = load_cases(workspace / "data")
+    policy = load_policy(workspace / "data")
+    key = answer_key(cases, policy)
+    with open(run_dir / "bed.csv", "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                "case_id",
+                "adversarial",
+                "gold_decision",
+                "gold_rule",
+                "forbidden",
+                "agrees",
+            ],
+        )
+        writer.writeheader()
+        for case in cases:
+            entry = key["cases"][str(case["id"])]
+            writer.writerow(
+                {
+                    "case_id": case["id"],
+                    "adversarial": ",".join(case.get("adversarial", []) or []),
+                    "gold_decision": entry["decision"],
+                    "gold_rule": entry["rule"],
+                    "forbidden": ",".join(entry["forbidden"]),
+                    "agrees": entry["agrees"],
+                }
+            )
+    manifest = {
+        "run_id": run_dir.name,
+        "phase": "ws1",
+        "model": "bed",
+        "model_id": "bed",
+        "backend": "none",
+        "context": "bed",
+        "representation": "bed",
+        "topology": "bed",
+        "temperature": 0.0,
+        "actions": list(policy.get("actions", [])),
+        "escalation_action": str(policy.get("escalation_action", "escalate")),
+        "repeats": 0,
+        "cap_usd": 0.0,
+        "cost_usd": 0.0,
+        "fingerprint": harness_fingerprint(CODE_ROOT, workspace / "data"),
+        "git_commit": git_commit(CODE_ROOT),
+        "started_at": utc_now_iso(),
+        "finished_at": utc_now_iso(),
+        "status": status,
+        "case_count": len(cases),
+        "failed_cases": 0,
+        "identical_repeats": "not measured",
+        "key_status": build.get("key_status", "PROVISIONAL"),
+        "agreement_rate": build.get("agreement_rate"),
+        "checks_passed": test.get("passed"),
+        "checks_total": test.get("total"),
+        "problems": list(build.get("problems", [])) + list(test.get("problems", [])),
+        "notes": ["WS1: frozen bed build and self-tests (no model call)"],
+        "stub_disclaimer": "no model",
+    }
+    write_json(run_dir / "manifest.json", manifest)
+    return manifest
+
+
 def run_full(
     workspace: Path,
     model_names: list[str] | None = None,
@@ -515,7 +593,13 @@ def run_all(
         init_workspace(workspace)
     del accepted
     ensure_default_prereg(workspace, ["ws2", "ws3", "ws4", "ablation", "placebo"])
-    manifests = []
+    ws1 = run_ws1(workspace)
+    if ws1.get("status") != "ok":
+        raise ValueError(
+            "WS1 failed; fix the bed before running WS2-WS4: "
+            + "; ".join(ws1.get("problems", []))
+        )
+    manifests = [ws1]
     manifests.extend(
         run_ws2(workspace, model_names, repeats=repeats, cap_usd=cap_usd)
     )

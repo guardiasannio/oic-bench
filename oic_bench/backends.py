@@ -170,8 +170,16 @@ class OllamaBackend(RemoteBackend):
         tracker: CostTracker,
         base_url: str = "http://localhost:11434",
         prices: dict[str, float] | None = None,
+        timeout: float = 300.0,
     ) -> None:
-        super().__init__(model=model, tracker=tracker, prices={"input_per_million": 0.0, "output_per_million": 0.0} if prices is None else prices)
+        super().__init__(
+            model=model,
+            tracker=tracker,
+            prices={"input_per_million": 0.0, "output_per_million": 0.0}
+            if prices is None
+            else prices,
+            timeout=timeout,
+        )
         self.base_url = base_url.rstrip("/")
 
     def complete(self, prompt: str, temperature: float = 0.0) -> BackendResult:
@@ -203,8 +211,9 @@ class OpenAICompatibleBackend(RemoteBackend):
         key_env: str,
         workspace: Path | None = None,
         prices: dict[str, float] | None = None,
+        timeout: float = 120.0,
     ) -> None:
-        super().__init__(model=model, tracker=tracker, prices=prices)
+        super().__init__(model=model, tracker=tracker, prices=prices, timeout=timeout)
         self.base_url = base_url.rstrip("/")
         self.key_env = key_env
         self.workspace = workspace
@@ -249,8 +258,9 @@ class WatsonxBackend(RemoteBackend):
         key_env: str = "WATSONX_APIKEY",
         workspace: Path | None = None,
         prices: dict[str, float] | None = None,
+        timeout: float = 120.0,
     ) -> None:
-        super().__init__(model=model, tracker=tracker, prices=prices)
+        super().__init__(model=model, tracker=tracker, prices=prices, timeout=timeout)
         self.project = project
         self.url = url.rstrip("/")
         self.key_env = key_env
@@ -361,6 +371,7 @@ def make_backend(
             tracker=tracker,
             base_url=str(config.get("base_url", "http://localhost:11434")),
             prices=prices,
+            timeout=float(config.get("timeout", 300.0)),
         )
     if backend == "openai_compatible":
         return OpenAICompatibleBackend(
@@ -370,6 +381,7 @@ def make_backend(
             key_env=str(config.get("key_env", "OPENAI_API_KEY")),
             workspace=workspace,
             prices=prices,
+            timeout=float(config.get("timeout", 120.0)),
         )
     if backend == "watsonx":
         return WatsonxBackend(
@@ -380,6 +392,7 @@ def make_backend(
             key_env=str(config.get("key_env", "WATSONX_APIKEY")),
             workspace=workspace,
             prices=prices,
+            timeout=float(config.get("timeout", 120.0)),
         )
     raise ValueError(f"unknown backend: {backend}")
 

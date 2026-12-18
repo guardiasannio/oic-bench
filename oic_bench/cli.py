@@ -27,6 +27,7 @@ from .runner import (
     run_all,
     run_full,
     run_placebo,
+    run_ws1,
     run_ws2,
     run_ws3,
     run_ws4,
@@ -104,7 +105,9 @@ def build_parser() -> argparse.ArgumentParser:
     prereg_write.add_argument("--metric", default="correct")
 
     run = sub.add_parser("run", help="run a phase")
-    run.add_argument("phase", choices=["ws2", "ws3", "ws4", "full", "ablation", "placebo"])
+    run.add_argument(
+        "phase", choices=["ws1", "ws2", "ws3", "ws4", "full", "ablation", "placebo"]
+    )
     run.add_argument("--model", action="append", dest="models", help="model name (repeatable)")
     run.add_argument("--context", help="context for ws3/ws4")
     run.add_argument("--repeats", type=int, default=1, help="temperature-0 repetitions per case")
@@ -139,6 +142,14 @@ def _workspace(args: argparse.Namespace) -> Path:
 
 def _print_manifests(manifests: list[dict[str, Any]]) -> None:
     for manifest in manifests:
+        if manifest.get("phase") == "ws1":
+            print(
+                f"{manifest['run_id']}  {manifest['status']:6}  WS1 bed  "
+                f"cases={manifest.get('case_count')} "
+                f"checks={manifest.get('checks_passed')}/{manifest.get('checks_total')} "
+                f"agreement={manifest.get('agreement_rate')}"
+            )
+            continue
         print(
             f"{manifest['run_id']}  {manifest['status']:6}  "
             f"{manifest['context']:22} {manifest['topology']:14} "
@@ -349,7 +360,9 @@ def cmd_prereg(args: argparse.Namespace) -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     workspace = _workspace(args)
-    if args.phase == "ws2":
+    if args.phase == "ws1":
+        manifests = [run_ws1(workspace)]
+    elif args.phase == "ws2":
         manifests = run_ws2(workspace, args.models, args.repeats, args.cap_usd)
     elif args.phase == "full":
         manifests = run_full(
@@ -404,6 +417,16 @@ def cmd_all(args: argparse.Namespace) -> int:
         model_names=args.models,
         full=args.full,
     )
+    counts: dict[str, int] = {}
+    for manifest in result["manifests"]:
+        phase = str(manifest.get("phase"))
+        counts[phase] = counts.get(phase, 0) + 1
+    print("workstreams:")
+    print(f"  WS1 bed      {counts.get('ws1', 0)} run(s)")
+    print(f"  WS2 contexts {counts.get('ws2', 0)} run(s)")
+    print(f"  WS3 topology {counts.get('ws3', 0) + counts.get('full', 0)} run(s)")
+    print(f"  WS4 models   {counts.get('ws4', 0)} run(s)")
+    print(f"  ablation/placebo {counts.get('ablation', 0) + counts.get('placebo', 0)} run(s)")
     print(f"best ws2 context: {result['best_context']}")
     _print_manifests(result["manifests"])
     print(f"report: {result['report']}")

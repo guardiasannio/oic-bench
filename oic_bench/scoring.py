@@ -239,6 +239,7 @@ def summarize(workspace: Path) -> dict[str, Any]:
     results_dir = workspace / "results"
     entries: list[dict[str, Any]] = []
     rows_by_run: dict[str, list[dict[str, Any]]] = {}
+    ws1_manifest: dict[str, Any] | None = None
 
     if results_dir.is_dir():
         for run_dir in sorted(results_dir.iterdir()):
@@ -249,6 +250,9 @@ def summarize(workspace: Path) -> dict[str, Any]:
                 continue
             manifest, rows = read_run(run_dir)
             run_id = str(manifest.get("run_id", run_dir.name))
+            if manifest.get("phase") == "ws1":
+                ws1_manifest = manifest
+                continue
             rows_by_run[run_id] = rows
             entry = _run_entry(manifest, rows, len(cases))
             entry["run_id"] = run_id
@@ -327,6 +331,7 @@ def summarize(workspace: Path) -> dict[str, Any]:
         "key_status": "PROVISIONAL",
         "key_note": "Gold is provisional until a domain expert signs it.",
         "coverage": {"total_cases": len(cases)},
+        "ws1": ws1_manifest,
         "runs": entries,
         "baselines": baselines,
         "mcnemar": mcnemar,

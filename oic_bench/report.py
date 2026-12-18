@@ -324,6 +324,33 @@ def render_html(summary: dict[str, Any]) -> str:
             "about any model. Replace it with a real model before quoting results.</p>"
         )
 
+    ws1 = summary.get("ws1") or {}
+    phase_counts: dict[str, int] = {}
+    for entry in runs:
+        phase = str(entry.get("phase"))
+        phase_counts[phase] = phase_counts.get(phase, 0) + 1
+    ws1_status = html.escape(str(ws1.get("status", "not run")))
+    ws1_detail = (
+        f"{ws1.get('case_count', 0)} cases · "
+        f"checks {ws1.get('checks_passed', 0)}/{ws1.get('checks_total', 0)} · "
+        f"agreement {_fmt_rate(ws1.get('agreement_rate'))}"
+        if ws1
+        else "not run"
+    )
+    ws3_runs = phase_counts.get("ws3", 0) + phase_counts.get("full", 0)
+    ws_html = (
+        "<table><thead><tr><th>Workstream</th><th>What it is</th><th>Runs</th><th>Status</th></tr></thead><tbody>"
+        f"<tr><td><strong>WS1</strong></td><td>Frozen bed: cases, policy, as-of, double key, view checks</td>"
+        f"<td>{1 if ws1 else 0}</td><td>{ws1_status} — {ws1_detail}</td></tr>"
+        f"<tr><td><strong>WS2</strong></td><td>Four contexts × selected models, single_call</td>"
+        f"<td>{phase_counts.get('ws2', 0)}</td><td>{'measured' if phase_counts.get('ws2') else 'not run'}</td></tr>"
+        f"<tr><td><strong>WS3</strong></td><td>Seven topologies on the best WS2 context (or the full matrix)</td>"
+        f"<td>{ws3_runs}</td><td>{'measured' if ws3_runs else 'not run'}</td></tr>"
+        f"<tr><td><strong>WS4</strong></td><td>Every configured model on the best context</td>"
+        f"<td>{phase_counts.get('ws4', 0)}</td><td>{'measured' if phase_counts.get('ws4') else 'not run'}</td></tr>"
+        "</tbody></table>"
+    )
+
     generated = html.escape(str(summary.get("generated_at", utc_now_iso())))
     total_runs = len(runs)
     fingerprint = next((str(entry.get("fingerprint")) for entry in runs if entry.get("fingerprint")), "not measured")
@@ -441,6 +468,9 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
   <ol>{finding_html}</ol>
   <p class="recommend">{html.escape(recommendation)}</p>
 </section>
+
+<h2>Workstreams</h2>
+<div class="card">{ws_html}</div>
 
 <h2>Results explorer</h2>
 <div class="controls">

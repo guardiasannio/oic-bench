@@ -127,7 +127,9 @@ def generate_bed(
         configs = [item for item in configs if item.get("name") == model_name]
     if not configs:
         raise ValueError(f"unknown model: {model_name}")
-    config = configs[0]
+    config = dict(configs[0])
+    # A policy plus six cases is a long generation; 60 s is not enough.
+    config["timeout"] = max(float(config.get("timeout", 0) or 0), 600.0)
     if str(config.get("backend")) == "stub":
         raise ValueError("the stub cannot generate a bed; configure a real model with `oic-bench setup`")
     backend = make_backend(config, workspace, CostTracker(cap_usd=cap_usd))

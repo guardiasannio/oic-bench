@@ -11,6 +11,7 @@ from oic_bench.report import render_html
 from oic_bench.scoring import baseline_entries
 from oic_bench.bed import load_cases, load_policy, validate_policy
 from oic_bench.util import write_json
+from oic_bench.runner import run_ws1
 from oic_bench.workspace import bed_build, bed_test, init_workspace
 
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -45,6 +46,19 @@ class WorkspaceTests(unittest.TestCase):
         }
         problems = validate_policy(policy)
         self.assertTrue(any("unsupported condition" in problem for problem in problems))
+
+    def test_ws1_writes_its_own_manifest(self) -> None:
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            init_workspace(workspace)
+            manifest = run_ws1(workspace)
+            self.assertEqual(manifest["phase"], "ws1")
+            self.assertEqual(manifest["status"], "ok")
+            self.assertEqual(manifest["case_count"], 5)
+            self.assertGreaterEqual(manifest["checks_passed"], 1)
+            run_dir = workspace / "results" / manifest["run_id"]
+            self.assertTrue((run_dir / "manifest.json").is_file())
+            self.assertTrue((run_dir / "bed.csv").is_file())
 
     def test_bed_build_and_self_test(self) -> None:
         with TemporaryDirectory() as tmp:

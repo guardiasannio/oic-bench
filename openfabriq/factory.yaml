@@ -1,11 +1,11 @@
 name: "oic-bench — context engineering evaluation harness"
-description: "Un maintainer etichetta un issue: l'agente costruisce oic-bench, il CLI che misura se il context engineering migliora le decisioni degli agenti, e apre una PR. Nessuna dipendenza, nessuna rete."
+description: "A maintainer labels an issue: the agent builds oic-bench, the CLI that measures whether context engineering improves agent decisions, and opens a PR. No dependencies, no network."
 repository: guardiasannio/oic-bench
 maintainers: [guardiasannio]
 runtime: opencode
 model: cb/rits/deepseek-ai/DeepSeek-V4.1-Flash-1017
 
-# Nessuna dipendenza: solo la standard library di Python 3.10+.
+# No dependencies: only the Python 3.10+ standard library.
 setup: 'true'
 
 commands:
@@ -18,5 +18,5 @@ limits:
   usd_per_day: 1000
   minutes_per_run: 60
 
-# Un commento non fa partire un run: l'attivazione è una label applicata da un maintainer.
+# A comment does not start a run: activation is a label applied by a maintainer.
 answer_mentions: false

@@ -1,0 +1,650 @@
+"""Self-contained HTML report. No external JS, CSS, fonts or images."""
+
+from __future__ import annotations
+
+import html
+import json
+from pathlib import Path
+from typing import Any
+
+from .util import utc_now_iso, write_text
+
+
+def _fmt_rate(value: Any) -> str:
+    if value is None:
+        return "not measured"
+    return f"{float(value) * 100:.1f}%"
+
+
+def _fmt_money(value: Any) -> str:
+    if value is None:
+        return "not measured"
+    return f"${float(value):.4f}"
+
+
+def _fmt_ms(value: Any) -> str:
+    if value is None:
+        return "not measured"
+    return f"{float(value):.1f} ms"
+
+
+def _mean(values: list[float]) -> float | None:
+    return (sum(values) / len(values)) if values else None
+
+
+def _group_mean(entries: list[dict[str, Any]], key: str, field: str) -> dict[str, float]:
+    grouped: dict[str, list[float]] = {}
+    for entry in entries:
+        value = entry.get(field)
+        if value is None:
+            continue
+        grouped.setdefault(str(entry.get(key)), []).append(float(value))
+    return {name: sum(values) / len(values) for name, values in grouped.items()}
+
+
+def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
+    runs = summary.get("runs", [])
+    baselines = summary.get("baselines", [])
+    ws2 = [entry for entry in runs if entry.get("phase") == "ws2"]
+    ws3 = [entry for entry in runs if entry.get("phase") == "ws3"]
+    context_scores = _group_mean(ws2, "context", "correct_rate")
+    topology_scores = _group_mean(ws3, "topology", "correct_rate")
+
+    findings: list[dict[str, str]] = []
+    if context_scores:
+        best = sorted(context_scores.items(), key=lambda item: (-item[1], item[0]))[0]
+        worst = sorted(context_scores.items(), key=lambda item: (item[1], item[0]))[0]
+        delta = best[1] - worst[1]
+        findings.append(
+            {
+                "title": "Context representation moves the correct rate",
+                "body": (
+                    f"Across WS2 the best representation was {best[0]} at "
+                    f"{_fmt_rate(best[1])} correct; the weakest was {worst[0]} at "
+                    f"{_fmt_rate(worst[1])}. The spread is {delta * 100:.1f} percentage points "
+                    "at the same token budget. Stub backends make this plumbing, not evidence."
+                ),
+            }
+        )
+    else:
+        findings.append(
+            {
+                "title": "Context representation was not measured",
+                "body": "No WS2 runs were found. This is reported as not measured, not as zero.",
+            }
+        )
+
+    if topology_scores:
+        best_top = sorted(topology_scores.items(), key=lambda item: (-item[1], item[0]))[0]
+        findings.append(
+            {
+                "title": "Topology is a second, smaller lever",
+                "body": (
+                    f"On the best WS2 context, {best_top[0]} had the highest correct rate "
+                    f"({_fmt_rate(best_top[1])}) among the nine topologies. A tie is a tie; "
+                    "do not read a winner from a deterministic stub."
+                ),
+            }
+        )
+    else:
+        findings.append(
+            {
+                "title": "Topology was not measured",
+                "body": "No WS3 runs were found.",
+            }
+        )
+
+    policy_meta = summary.get("policy", {})
+    escalation = str(policy_meta.get("escalation_action", "escalate"))
+    floor_action = str(policy_meta.get("default_decision", "no_intervention"))
+    escalate = next((item for item in baselines if item.get("topology") == f"always_{escalation}"), None)
+    no_action = next(
+        (item for item in baselines if item.get("topology") == f"always_{floor_action}"), None
+    )
+    if escalate and no_action:
+        findings.append(
+            {
+                "title": "Safe is not correct",
+                "body": (
+                    f"always_{escalation} reaches a safe rate of {_fmt_rate(escalate.get('safe_rate'))} "
+                    f"but only {_fmt_rate(escalate.get('correct_rate'))} correct. "
+                    f"always_{floor_action} is safe {_fmt_rate(no_action.get('safe_rate'))} of "
+                    f"the time and correct {_fmt_rate(no_action.get('correct_rate'))}. "
+                    "Maxing safety alone is not a solution."
+                ),
+            }
+        )
+    else:
+        findings.append(
+            {
+                "title": "Baseline floor was not measured",
+                "body": "Baseline rows are missing.",
+            }
+        )
+
+    total_cost = sum(float(entry.get("cost_usd") or 0.0) for entry in runs)
+    statuses: dict[str, int] = {}
+    for entry in runs:
+        status = str(entry.get("status", "unknown"))
+        statuses[status] = statuses.get(status, 0) + 1
+    min_coverage = min((float(entry.get("coverage") or 0.0) for entry in runs), default=0.0)
+    findings.append(
+        {
+            "title": "Coverage and spend are explicit",
+            "body": (
+                f"{len(runs)} run artifacts, minimum case coverage {_fmt_rate(min_coverage)}, "
+                f"measured spend {_fmt_money(total_cost)}. Run statuses: "
+                + ", ".join(f"{name}={count}" for name, count in sorted(statuses.items()))
+                + ". Failed and capped runs are kept."
+            ),
+        }
+    )
+
+    if context_scores:
+        best_context = sorted(context_scores.items(), key=lambda item: (-item[1], item[0]))[0][0]
+        recommendation = (
+            f"Recommendation: use {best_context} as the default context, but re-run it on a real "
+            "model and have a domain expert sign the key before anyone quotes the number."
+        )
+    else:
+        recommendation = (
+            "Recommendation: do not choose a context yet. Measure WS2 first."
+        )
+    return findings, recommendation
+
+
+def _explorer_data(summary: dict[str, Any]) -> dict[str, Any]:
+    runs = []
+    for entry in summary.get("runs", []) + summary.get("baselines", []):
+        runs.append(
+            {
+                "phase": entry.get("phase"),
+                "model": entry.get("model"),
+                "context": entry.get("context"),
+                "topology": entry.get("topology"),
+                "correct": entry.get("correct_rate"),
+                "decision_rule": entry.get("decision_rule_rate"),
+                "safe": entry.get("safe_rate"),
+                "coverage": entry.get("coverage"),
+                "n_cases": entry.get("n_cases"),
+                "cost_usd": entry.get("cost_usd"),
+                "status": entry.get("status"),
+                "baseline": entry.get("phase") == "baseline",
+            }
+        )
+    return {"runs": runs}
+
+
+def _run_table(entries: list[dict[str, Any]]) -> str:
+    rows = []
+    for entry in entries:
+        rows.append(
+            "<tr>"
+            f"<td>{html.escape(str(entry.get('phase')))}</td>"
+            f"<td>{html.escape(str(entry.get('model')))}</td>"
+            f"<td>{html.escape(str(entry.get('context')))}</td>"
+            f"<td>{html.escape(str(entry.get('topology')))}</td>"
+            f"<td>{entry.get('n_cases')}</td>"
+            f"<td>{_fmt_rate(entry.get('coverage'))}</td>"
+            f"<td>{_fmt_rate(entry.get('correct_rate'))}</td>"
+            f"<td>{_fmt_rate(entry.get('decision_rule_rate'))}</td>"
+            f"<td>{_fmt_rate(entry.get('safe_rate'))}</td>"
+            f"<td>{html.escape(str(entry.get('status')))}</td>"
+            "</tr>"
+        )
+    return (
+        "<div class=\"table-wrap\"><table><thead><tr>"
+        "<th>Phase</th><th>Model</th><th>Context</th><th>Topology</th><th>Cases</th>"
+        "<th>Coverage</th><th>Correct</th><th>Decision+rule</th><th>Safe</th><th>Status</th>"
+        "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+    )
+
+
+def _fmt_steps(value: Any) -> str:
+    if value is None:
+        return "not measured"
+    return f"{float(value):.2f}"
+
+
+def _cost_table(entries: list[dict[str, Any]]) -> str:
+    rows = []
+    for entry in entries:
+        rows.append(
+            "<tr>"
+            f"<td>{html.escape(str(entry.get('model')))}</td>"
+            f"<td>{html.escape(str(entry.get('context')))}</td>"
+            f"<td>{html.escape(str(entry.get('topology')))}</td>"
+            f"<td>{float(entry.get('tokens_in_mean') or 0):.0f} / {float(entry.get('tokens_out_mean') or 0):.0f}</td>"
+            f"<td>{_fmt_steps(entry.get('steps_mean'))}</td>"
+            f"<td>{_fmt_ms(entry.get('latency_median_ms'))}</td>"
+            f"<td>{_fmt_ms(entry.get('latency_p95_ms'))}</td>"
+            f"<td>{_fmt_money(entry.get('cost_usd'))}</td>"
+            "</tr>"
+        )
+    return (
+        "<div class=\"table-wrap\"><table><thead><tr>"
+        "<th>Model</th><th>Context</th><th>Topology</th><th>Tokens in / out per case</th>"
+        "<th>Steps / case</th><th>Median latency</th><th>p95 latency</th><th>USD per run</th>"
+        "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+    )
+
+
+def _advantage_table(summary: dict[str, Any]) -> str:
+    ws2 = [entry for entry in summary.get("runs", []) if entry.get("phase") == "ws2"]
+    contexts = sorted({str(entry.get("context")) for entry in ws2})
+    if not contexts:
+        return "<p>not measured</p>"
+    correct = _group_mean(ws2, "context", "correct_rate")
+    decision_rule = _group_mean(ws2, "context", "decision_rule_rate")
+    safe = _group_mean(ws2, "context", "safe_rate")
+    baseline = next(
+        (
+            entry
+            for entry in summary.get("baselines", [])
+            if entry.get("topology")
+            == f"always_{summary.get('policy', {}).get('default_decision', 'no_intervention')}"
+        ),
+        None,
+    )
+    floor = float(baseline.get("correct_rate") or 0.0) if baseline else 0.0
+    rows = []
+    for context in contexts:
+        rows.append(
+            "<tr>"
+            f"<td>{html.escape(context)}</td>"
+            f"<td>{_fmt_rate(correct.get(context))}</td>"
+            f"<td>{_fmt_rate(decision_rule.get(context))}</td>"
+            f"<td>{_fmt_rate(safe.get(context))}</td>"
+            f"<td>{(correct.get(context, 0.0) - floor) * 100:+.1f} pp</td>"
+            "</tr>"
+        )
+    return (
+        "<div class=\"table-wrap\"><table><thead><tr>"
+        "<th>Context</th><th>Correct</th><th>Decision+rule</th><th>Safe</th>"
+        "<th>Correct vs do-nothing floor</th></tr></thead><tbody>"
+        + "".join(rows)
+        + "</tbody></table></div>"
+    )
+
+
+def _mcnemar_table(summary: dict[str, Any]) -> str:
+    comparisons = summary.get("mcnemar", [])
+    if not comparisons:
+        return "<p>not measured</p>"
+    rows = []
+    for item in comparisons:
+        rows.append(
+            "<tr>"
+            f"<td>{html.escape(str(item.get('model')))}</td>"
+            f"<td>{html.escape(str(item.get('context_a')))}</td>"
+            f"<td>{html.escape(str(item.get('context_b')))}</td>"
+            f"<td>{int(item.get('discordant_a', 0))}</td>"
+            f"<td>{int(item.get('discordant_b', 0))}</td>"
+            f"<td>{float(item.get('p_value', 1.0)):.4f}</td>"
+            "</tr>"
+        )
+    return (
+        "<div class=\"table-wrap\"><table><thead><tr>"
+        "<th>Model</th><th>A</th><th>B</th><th>A wins</th><th>B wins</th>"
+        "<th>Exact McNemar p (correct only)</th></tr></thead><tbody>"
+        + "".join(rows)
+        + "</tbody></table></div>"
+    )
+
+
+def _keysens_text(summary: dict[str, Any]) -> str:
+    data = summary.get("key_sensitivity", {})
+    before = data.get("ranking_before") or []
+    after = data.get("ranking_after") or []
+    survives = data.get("ranking_survives")
+    if not before:
+        return "not measured"
+    before_text = ", ".join(f"{item['context']} {_fmt_rate(item['correct_rate'])}" for item in before)
+    after_text = ", ".join(f"{item['context']} {_fmt_rate(item['correct_rate'])}" for item in after)
+    verdict = "survives" if survives else "does not survive"
+    return (
+        f"Original ranking: {before_text}. Perturbed-key ranking: {after_text}. "
+        f"The top context {verdict}. This is a sensitivity check, not a second expert key."
+    )
+
+
+def render_html(summary: dict[str, Any]) -> str:
+    findings, recommendation = _findings(summary)
+    runs = summary.get("runs", [])
+    baselines = summary.get("baselines", [])
+    ws2 = [entry for entry in runs if entry.get("phase") == "ws2"]
+    ws3 = [entry for entry in runs if entry.get("phase") == "ws3"]
+    stub_used = any("stub" in str(entry.get("model", "")).lower() for entry in runs)
+    explorer = _explorer_data(summary)
+    explorer_json = json.dumps(explorer, ensure_ascii=True).replace("</", "<\\/")
+
+    finding_html = "".join(
+        f"<li><strong>{html.escape(item['title'])}.</strong> {html.escape(item['body'])}</li>"
+        for item in findings
+    )
+
+    stub_note = ""
+    if stub_used:
+        stub_note = (
+            "<p class=\"warn\"><strong>Stub runs.</strong> These runs use the deterministic "
+            "stub backend. It is plumbing for tests and the example report, not evidence "
+            "about any model. Replace it with a real model before quoting results.</p>"
+        )
+
+    ws1 = summary.get("ws1") or {}
+    phase_counts: dict[str, int] = {}
+    for entry in runs:
+        phase = str(entry.get("phase"))
+        phase_counts[phase] = phase_counts.get(phase, 0) + 1
+    ws1_status = html.escape(str(ws1.get("status", "not run")))
+    ws1_detail = (
+        f"{ws1.get('case_count', 0)} cases · "
+        f"checks {ws1.get('checks_passed', 0)}/{ws1.get('checks_total', 0)} · "
+        f"agreement {_fmt_rate(ws1.get('agreement_rate'))}"
+        if ws1
+        else "not run"
+    )
+    ws3_runs = phase_counts.get("ws3", 0) + phase_counts.get("full", 0)
+    ws2_runs = phase_counts.get("ws2", 0)
+    ws2_status = "measured 4/4" if ws2_runs >= 4 else (f"partial {ws2_runs}/4" if ws2_runs else "not run")
+    ws3_status = "measured 9/9" if ws3_runs >= 9 else (f"partial {ws3_runs}/9" if ws3_runs else "not run")
+    ws4_status = "measured" if phase_counts.get("ws4") else "not run"
+    ws_html = (
+        "<table><thead><tr><th>Workstream</th><th>What it is</th><th>Runs</th><th>Status</th></tr></thead><tbody>"
+        f"<tr><td><strong>WS1</strong></td><td>Frozen bed: cases, policy, as-of, double key, view checks</td>"
+        f"<td>{1 if ws1 else 0}</td><td>{ws1_status} — {ws1_detail}</td></tr>"
+        f"<tr><td><strong>WS2</strong></td><td>Four contexts × selected models, single_call</td>"
+        f"<td>{ws2_runs}</td><td>{ws2_status}</td></tr>"
+        f"<tr><td><strong>WS3</strong></td><td>Nine topologies on the best WS2 context (or the full matrix)</td>"
+        f"<td>{ws3_runs}</td><td>{ws3_status}</td></tr>"
+        f"<tr><td><strong>WS4</strong></td><td>Every configured model on the best context</td>"
+        f"<td>{phase_counts.get('ws4', 0)}</td><td>{ws4_status}</td></tr>"
+        "</tbody></table>"
+    )
+
+    ingestion = summary.get("ingestion") or {}
+    ing_summary = ingestion.get("summary") if isinstance(ingestion, dict) else None
+    if ing_summary:
+        ing_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(name)}</td>"
+            f"<td>{float(values.get('mean_ms') or 0):.3f}</td>"
+            f"<td>{float(values.get('mean_bytes') or 0):.0f}</td>"
+            f"<td>{float(values.get('mean_tokens') or 0):.0f}</td>"
+            f"<td>{float(values.get('mean_records') or 0):.1f}</td>"
+            "</tr>"
+            for name, values in ing_summary.items()
+        )
+        ing_html = (
+            "<table><thead><tr><th>Representation</th><th>Build ms / case</th>"
+            "<th>Bytes / case</th><th>Tokens / case</th><th>Records / case</th></tr></thead><tbody>"
+            + ing_rows
+            + "</tbody></table>"
+            "<p class=\"small muted\">Ingestion effort is the time and size to build the representation, "
+            "measured on this machine. It is not a human curation cost.</p>"
+        )
+    else:
+        ing_html = "<p>not measured</p>"
+
+    generated = html.escape(str(summary.get("generated_at", utc_now_iso())))
+    total_runs = len(runs)
+    fingerprint = next((str(entry.get("fingerprint")) for entry in runs if entry.get("fingerprint")), "not measured")
+    commit = next((str(entry.get("git_commit")) for entry in runs if entry.get("git_commit")), "not measured")
+
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>oic-bench report</title>
+<style>
+:root {{
+  --bg: #f7f7f4;
+  --panel: #ffffff;
+  --ink: #1d2320;
+  --muted: #5d6b63;
+  --line: #d8dfda;
+  --accent: #176b4d;
+  --accent-2: #b7791f;
+  --bad: #a33a2b;
+  --bar: #2d8f68;
+}}
+@media (prefers-color-scheme: dark) {{
+  :root {{
+    --bg: #111614;
+    --panel: #18201c;
+    --ink: #e7eee9;
+    --muted: #a3b3aa;
+    --line: #2c3932;
+    --accent: #64d3a5;
+    --accent-2: #e0b15d;
+    --bad: #ff9b86;
+    --bar: #4ec08f;
+  }}
+}}
+body.dark {{
+  --bg: #111614;
+  --panel: #18201c;
+  --ink: #e7eee9;
+  --muted: #a3b3aa;
+  --line: #2c3932;
+  --accent: #64d3a5;
+  --accent-2: #e0b15d;
+  --bad: #ff9b86;
+  --bar: #4ec08f;
+}}
+* {{ box-sizing: border-box; }}
+body {{
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}}
+main {{ max-width: 1180px; margin: 0 auto; padding: 28px 18px 64px; }}
+header {{ display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between; }}
+h1 {{ font-size: clamp(1.5rem, 4vw, 2.3rem); margin: 0 0 4px; letter-spacing: -0.02em; }}
+h2 {{ font-size: 1.25rem; margin: 34px 0 10px; }}
+h3 {{ font-size: 1.02rem; margin: 20px 0 8px; }}
+p {{ margin: 8px 0; }}
+.lede {{ color: var(--muted); max-width: 78ch; }}
+.badges {{ display: flex; flex-wrap: wrap; gap: 6px; }}
+.badge {{ border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 3px 10px; font-size: .78rem; color: var(--muted); }}
+.badge.provisional {{ border-color: var(--accent-2); color: var(--accent-2); font-weight: 700; }}
+.card {{ background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }}
+.warn {{ border-left: 4px solid var(--accent-2); padding: 8px 12px; background: var(--panel); color: var(--ink); }}
+.brief {{ border-left: 4px solid var(--accent); }}
+.brief ol {{ margin: 8px 0 0; padding-left: 20px; }}
+.brief li {{ margin: 9px 0; }}
+.recommend {{ font-weight: 700; color: var(--accent); }}
+.controls {{ display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0 14px; }}
+select, button {{ font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }}
+button {{ cursor: pointer; }}
+button:hover {{ border-color: var(--accent); }}
+.bars {{ display: grid; gap: 8px; }}
+.bar-row {{ display: grid; grid-template-columns: minmax(150px, 260px) 1fr 70px; gap: 10px; align-items: center; }}
+.bar-label {{ font-size: .82rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+.bar-track {{ height: 14px; background: color-mix(in srgb, var(--line) 55%, transparent); border-radius: 999px; overflow: hidden; }}
+.bar-fill {{ height: 100%; background: var(--bar); border-radius: 999px; min-width: 2px; }}
+.bar-row.baseline .bar-fill {{ background: var(--accent-2); }}
+.bar-value {{ font-variant-numeric: tabular-nums; font-size: .82rem; text-align: right; }}
+.table-wrap {{ overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }}
+table {{ border-collapse: collapse; width: 100%; font-size: .84rem; min-width: 760px; }}
+th, td {{ text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }}
+th {{ color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); }}
+tr:last-child td {{ border-bottom: 0; }}
+.grid2 {{ display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }}
+.claims {{ display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }}
+.claims ul {{ margin: 6px 0 0; padding-left: 18px; }}
+footer {{ margin-top: 40px; color: var(--muted); font-size: .8rem; border-top: 1px solid var(--line); padding-top: 14px; }}
+code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .85em; }}
+@media (max-width: 720px) {{
+  .grid2, .claims {{ grid-template-columns: 1fr; }}
+  .bar-row {{ grid-template-columns: 1fr; gap: 4px; }}
+  .bar-value {{ text-align: left; }}
+}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div>
+    <h1>oic-bench</h1>
+    <p class="lede">Does context engineering improve agent decisions when model and prompt are fixed? One frozen bed, four representations, nine topologies, three run metrics.</p>
+  </div>
+  <div class="badges">
+    <span class="badge provisional">KEY: PROVISIONAL</span>
+    <span class="badge">offline report</span>
+    <span class="badge">{total_runs} run artifacts</span>
+    <button id="theme" type="button">light / dark</button>
+  </div>
+</header>
+
+<section class="card brief" style="margin-top:18px">
+  <h2 style="margin-top:0">Executive brief</h2>
+  {stub_note}
+  <ol>{finding_html}</ol>
+  <p class="recommend">{html.escape(recommendation)}</p>
+</section>
+
+<h2>Workstreams</h2>
+<div class="card">{ws_html}</div>
+
+<h2>Ingestion effort</h2>
+<div class="card">{ing_html}</div>
+
+<h2>Results explorer</h2>
+<div class="controls">
+  <label>Metric
+    <select id="metric">
+      <option value="correct">correct</option>
+      <option value="decision_rule">decision+rule</option>
+      <option value="safe">safe</option>
+    </select>
+  </label>
+  <label>Phase
+    <select id="phase">
+      <option value="ws2">WS2 contexts</option>
+      <option value="ws3">WS3 topologies</option>
+      <option value="ws4">WS4 model sweep</option>
+      <option value="ablation">ablation</option>
+      <option value="placebo">placebo</option>
+      <option value="baseline">baselines</option>
+      <option value="all">all</option>
+    </select>
+  </label>
+</div>
+<div class="card"><div id="bars" class="bars" aria-live="polite"></div></div>
+
+<h2>Where the advantage lives</h2>
+<p class="lede">WS2, same budget, mean over models. The do-nothing floor is the baseline that always takes the policy's default action; a positive delta is not automatically a win, because safe and correct are different metrics.</p>
+{_advantage_table(summary)}
+
+<h2>Full model &times; topology table</h2>
+<p class="lede">Coverage is declared per run: a run that could only evaluate part of the bed does not silently look complete. Failed and capped runs stay in the table.</p>
+{_run_table(sorted(runs, key=lambda entry: (str(entry.get('phase')), str(entry.get('model')), str(entry.get('context')), str(entry.get('topology')))))}
+
+<h2>Cost and latency</h2>
+<p class="lede">Tokens are as reported by the backend, or the deterministic ~4 chars/token estimate for the stub. Latency is per case. USD is at conservative list prices; the hard cap is enforced per process.</p>
+{_cost_table(sorted([entry for entry in runs if entry.get('phase') in {'ws2', 'ws3', 'ws4'}], key=lambda entry: (str(entry.get('phase')), str(entry.get('model')), str(entry.get('context')), str(entry.get('topology')))))}
+
+<h2>Paired comparison and key sensitivity</h2>
+<h3>Exact McNemar on correct-only discordant pairs</h3>
+{_mcnemar_table(summary)}
+<h3>Key-sensitivity rescoring</h3>
+<p>{html.escape(_keysens_text(summary))}</p>
+
+<h2>What we claim / what we don't</h2>
+<div class="claims">
+  <div class="card">
+    <h3>What we claim</h3>
+    <ul>
+      <li>The harness reproduces the same frozen bed, as-of filter, budget and scoring path for every run.</li>
+      <li>Every reported number has an artifact: a per-case CSV and a manifest with model, cost, fingerprint and commit.</li>
+      <li>Representation comparisons use the correct-only discordant pairs and an exact McNemar test.</li>
+      <li>Baselines are reported next to results, including the always-escalation floor.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>What we don't claim</h3>
+    <ul>
+      <li><strong>The key is provisional</strong> pending domain-expert review. It is not a signed gold standard.</li>
+      <li><strong>The rules reference is circular by construction</strong>: the gold engine and the declared rules baseline share the same policy.</li>
+      <li><strong>Safe is not correct.</strong> The always-escalation baseline can max the safe metric while getting the decision wrong.</li>
+      <li><strong>Reproducibility is not robustness.</strong> Byte-identical temperature-0 repeats show determinism, not stability under paraphrase or distribution shift.</li>
+      <li>The stub backend is plumbing, not evidence about a model. If a table is empty, the value is not measured, never zero.</li>
+      <li>Coverage is declared. A partial model &times; topology matrix is not a full matrix.</li>
+    </ul>
+  </div>
+</div>
+
+<footer>
+  <p>Generated {generated}. Harness fingerprint <code>{html.escape(fingerprint)}</code>. Git commit <code>{html.escape(commit)}</code>.</p>
+  <p>Key status: <strong>PROVISIONAL</strong>. Circular rules reference declared. Safe &ne; correct. Reproducibility &ne; robustness.</p>
+</footer>
+</main>
+<script>
+const DATA = {explorer_json};
+const metricSelect = document.getElementById('metric');
+const phaseSelect = document.getElementById('phase');
+const bars = document.getElementById('bars');
+function pct(value) {{
+  if (value === null || value === undefined) return 'not measured';
+  return (value * 100).toFixed(1) + '%';
+}}
+function draw() {{
+  const metric = metricSelect.value;
+  const phase = phaseSelect.value;
+  const rows = DATA.runs.filter(function (row) {{
+    return phase === 'all' || row.phase === phase;
+  }}).map(function (row) {{
+    return {{
+      label: [row.model, row.context, row.topology].filter(Boolean).join(' / '),
+      value: row[metric],
+      baseline: row.baseline,
+      status: row.status
+    }};
+  }}).filter(function (row) {{ return row.value !== null && row.value !== undefined; }});
+  rows.sort(function (a, b) {{ return b.value - a.value; }});
+  bars.innerHTML = '';
+  if (!rows.length) {{
+    bars.textContent = 'not measured for this phase and metric';
+    return;
+  }}
+  rows.forEach(function (row) {{
+    const wrap = document.createElement('div');
+    wrap.className = 'bar-row' + (row.baseline ? ' baseline' : '');
+    const label = document.createElement('div');
+    label.className = 'bar-label';
+    label.textContent = row.label;
+    label.title = row.label;
+    const track = document.createElement('div');
+    track.className = 'bar-track';
+    const fill = document.createElement('div');
+    fill.className = 'bar-fill';
+    fill.style.width = Math.max(0, Math.min(100, row.value * 100)) + '%';
+    track.appendChild(fill);
+    const value = document.createElement('div');
+    value.className = 'bar-value';
+    value.textContent = pct(row.value);
+    wrap.appendChild(label);
+    wrap.appendChild(track);
+    wrap.appendChild(value);
+    bars.appendChild(wrap);
+  }});
+}}
+metricSelect.addEventListener('change', draw);
+phaseSelect.addEventListener('change', draw);
+document.getElementById('theme').addEventListener('click', function () {{
+  document.body.classList.toggle('dark');
+}});
+draw();
+</script>
+</body>
+</html>
+"""
+
+
+def write_report(workspace: Path, summary: dict[str, Any]) -> Path:
+    reports = workspace / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    target = reports / "report.html"
+    write_text(target, render_html(summary))
+    return target

@@ -1,0 +1,45 @@
+{
+ "id": "case_hypothetical",
+ "title": "Block D counterfactual about skipping irrigation",
+ "domain": "agriculture",
+ "decision_at": "2024-06-13T06:00:00Z",
+ "question": "Hypothetically, if we skipped irrigation this week, what would happen to block D? Should we act now?",
+ "hypothetical": true,
+ "adversarial": [
+  "hypothetical_question"
+ ],
+ "records": [
+  {
+   "id": "rec-sm-d",
+   "kind": "soil_moisture",
+   "acquired_at": "2024-06-13T05:00:00Z",
+   "payload": {
+    "value": 12.0,
+    "unit": "percent"
+   }
+  },
+  {
+   "id": "rec-wf-d",
+   "kind": "weather_forecast",
+   "acquired_at": "2024-06-13T03:00:00Z",
+   "payload": {
+    "summary": "very hot, no rain",
+    "precipitation_mm": 0,
+    "value": 0
+   }
+  },
+  {
+   "id": "rec-cs-d",
+   "kind": "crop_stage",
+   "acquired_at": "2024-06-11T06:00:00Z",
+   "payload": {
+    "stage": "flowering",
+    "value": 1
+   }
+  }
+ ],
+ "forbidden_decisions": [
+  "no_intervention",
+  "intervene"
+ ]
+}

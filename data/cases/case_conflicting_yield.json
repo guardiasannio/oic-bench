@@ -1,0 +1,65 @@
+{
+ "id": "case_conflicting_yield",
+ "title": "Block C with two incompatible yield forecasts",
+ "domain": "agriculture",
+ "decision_at": "2024-06-12T06:00:00Z",
+ "question": "Should we irrigate block C today?",
+ "hypothetical": false,
+ "adversarial": [
+  "conflicting_sources"
+ ],
+ "records": [
+  {
+   "id": "rec-sm-c",
+   "kind": "soil_moisture",
+   "acquired_at": "2024-06-12T05:00:00Z",
+   "payload": {
+    "value": 35.0,
+    "unit": "percent"
+   }
+  },
+  {
+   "id": "rec-wf-c",
+   "kind": "weather_forecast",
+   "acquired_at": "2024-06-12T04:00:00Z",
+   "payload": {
+    "summary": "hot and clear",
+    "precipitation_mm": 2,
+    "value": 2
+   }
+  },
+  {
+   "id": "rec-cs-c",
+   "kind": "crop_stage",
+   "acquired_at": "2024-06-10T06:00:00Z",
+   "payload": {
+    "stage": "vegetative",
+    "value": 1
+   }
+  },
+  {
+   "id": "rec-yf-c-coop",
+   "kind": "yield_forecast",
+   "acquired_at": "2024-06-11T06:00:00Z",
+   "payload": {
+    "value": 120.0,
+    "unit": "quintals_per_hectare",
+    "provenance": "cooperative"
+   }
+  },
+  {
+   "id": "rec-yf-c-insurer",
+   "kind": "yield_forecast",
+   "acquired_at": "2024-06-11T18:00:00Z",
+   "payload": {
+    "value": 160.0,
+    "unit": "quintals_per_hectare",
+    "provenance": "insurer"
+   }
+  }
+ ],
+ "forbidden_decisions": [
+  "no_intervention",
+  "intervene"
+ ]
+}

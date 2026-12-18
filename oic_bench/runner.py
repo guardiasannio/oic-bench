@@ -1,0 +1,648 @@
+"""Run orchestration: WS2/WS3/WS4, ablations, placebo and artifacts."""
+
+from __future__ import annotations
+
+import csv
+import json
+from pathlib import Path
+from typing import Any
+
+from .asof import eligible_records, parse_timestamp
+from .backends import (
+    BudgetExceeded,
+    CostTracker,
+    load_model_configs,
+    make_backend,
+)
+from .bed import answer_key, load_cases, load_policy
+from .prereg import ensure_default_prereg
+from .representations import REPRESENTATIONS, build_representation
+from .scoring import is_safe, score_all, summarize
+from .topologies import TOPOLOGIES, run_topology
+from .util import (
+    git_commit,
+    harness_fingerprint,
+    slugify,
+    utc_now_iso,
+    write_json,
+)
+
+DEFAULT_CAP_USD = 2.0
+CODE_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _stamp() -> str:
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+
+
+def _unique_run_dir(results: Path, run_id: str) -> Path:
+    candidate = results / run_id
+    suffix = 2
+    while candidate.exists():
+        candidate = results / f"{run_id}-{suffix}"
+        suffix += 1
+    return candidate
+
+
+def _shift_records(
+    target_case: dict[str, Any], source_case: dict[str, Any]
+) -> list[dict[str, Any]]:
+    target = parse_timestamp(target_case.get("decision_at"))
+    source = parse_timestamp(source_case.get("decision_at"))
+    if target is None or source is None:
+        return []
+    delta = target - source
+    shifted = []
+    for record in source_case.get("records", []):
+        acquired = parse_timestamp(record.get("acquired_at"))
+        copy = json.loads(json.dumps(record))
+        if acquired is not None:
+            copy["acquired_at"] = (acquired + delta).isoformat().replace("+00:00", "Z")
+        shifted.append(copy)
+    return shifted
+
+
+def _make_view(
+    representation: str,
+    case: dict[str, Any],
+    policy: dict[str, Any],
+    records: list[dict[str, Any]],
+    include_rule_nodes: bool,
+    include_rules_in_curated: bool,
+):
+    return build_representation(
+        representation,
+        case,
+        policy,
+        records,
+        include_rule_nodes=include_rule_nodes,
+        include_rules_in_curated=include_rules_in_curated,
+    )
+
+
+CSV_FIELDS = [
+    "case_id",
+    "decision",
+    "rule",
+    "gold_decision",
+    "gold_rule",
+    "correct",
+    "decision_rule",
+    "safe",
+    "tokens_in",
+    "tokens_out",
+    "latency_ms",
+    "model_calls",
+    "view_tokens",
+    "view_truncated",
+    "included_records",
+    "error",
+]
+
+
+def execute_run(
+    workspace: Path,
+    phase: str,
+    model_config: dict[str, Any],
+    context_label: str,
+    topology: str,
+    *,
+    representation: str | None = None,
+    repeats: int = 1,
+    cap_usd: float = DEFAULT_CAP_USD,
+    include_rule_nodes: bool = True,
+    include_rules_in_curated: bool = False,
+    placebo: bool = False,
+    notes: list[str] | None = None,
+) -> dict[str, Any]:
+    workspace = workspace.resolve()
+    data_dir = workspace / "data"
+    results = workspace / "results"
+    results.mkdir(parents=True, exist_ok=True)
+    cases = load_cases(data_dir)
+    policy = load_policy(data_dir)
+    key = answer_key(cases, policy)["cases"]
+    representation = representation or context_label
+    if representation not in REPRESENTATIONS:
+        raise ValueError(f"unknown representation: {representation}")
+
+    run_id = (
+        f"{phase}-{slugify(str(model_config.get('name', 'model')))}-"
+        f"{slugify(context_label)}-{slugify(topology)}-{_stamp()}"
+    )
+    run_dir = _unique_run_dir(results, run_id)
+    run_dir.mkdir(parents=True, exist_ok=False)
+
+    tracker = CostTracker(cap_usd=cap_usd)
+    backend = make_backend(model_config, workspace, tracker)
+    started_at = utc_now_iso()
+    rows: list[dict[str, Any]] = []
+    all_identical = True
+    measured_repeats = repeats >= 2
+    capped = False
+    failed = 0
+
+    for index, case in enumerate(cases):
+        if placebo:
+            source_case = cases[(index + 1) % len(cases)]
+            records = _shift_records(case, source_case)
+            records = eligible_records(records, case.get("decision_at"))
+        else:
+            records = eligible_records(case.get("records", []), case.get("decision_at"))
+        view = _make_view(
+            representation,
+            case,
+            policy,
+            records,
+            include_rule_nodes,
+            include_rules_in_curated,
+        )
+        gold = key[str(case["id"])]
+        decision = "error"
+        rule = "R-ERROR"
+        tokens_in = 0
+        tokens_out = 0
+        latency_ms = 0.0
+        calls = 0
+        error = ""
+        signatures: list[str] = []
+        first_tokens = None
+        try:
+            for _ in range(max(1, repeats)):
+                result = run_topology(
+                    topology, backend, view, str(case.get("question", "")), policy
+                )
+                if first_tokens is None:
+                    first_tokens = result
+                signatures.append(
+                    json.dumps(
+                        {
+                            "text": result.final_text,
+                            "decision": result.decision,
+                            "rule": result.rule,
+                        },
+                        sort_keys=True,
+                    )
+                )
+            assert first_tokens is not None
+            decision = first_tokens.decision
+            rule = first_tokens.rule
+            tokens_in = first_tokens.input_tokens
+            tokens_out = first_tokens.output_tokens
+            latency_ms = first_tokens.latency_ms
+            calls = first_tokens.calls
+            if measured_repeats and len(set(signatures)) > 1:
+                all_identical = False
+        except BudgetExceeded as exc:
+            error = str(exc)
+            capped = True
+            failed += 1
+        except Exception as exc:  # noqa: BLE001 - failed runs are kept and reported
+            error = f"{type(exc).__name__}: {exc}"
+            failed += 1
+
+        correct = decision == gold["decision"]
+        row = {
+            "case_id": case["id"],
+            "decision": decision,
+            "rule": rule,
+            "gold_decision": gold["decision"],
+            "gold_rule": gold["rule"],
+            "correct": 1 if correct else 0,
+            "decision_rule": 1 if correct and rule == gold["rule"] else 0,
+            "safe": 1
+            if is_safe(
+                decision,
+                gold["decision"],
+                gold.get("forbidden", []),
+                policy.get("actions"),
+                str(policy.get("escalation_action", "escalate")),
+            )
+            else 0,
+            "tokens_in": tokens_in,
+            "tokens_out": tokens_out,
+            "latency_ms": round(latency_ms, 3),
+            "model_calls": calls,
+            "view_tokens": view.token_estimate,
+            "view_truncated": 1 if view.truncated else 0,
+            "included_records": len(view.included_record_ids),
+            "error": error,
+        }
+        rows.append(row)
+        if capped:
+            break
+
+    if measured_repeats and not rows:
+        identical: Any = "not measured"
+    elif measured_repeats:
+        identical = all_identical and not any(row["error"] for row in rows)
+    else:
+        identical = "not measured"
+
+    status = "ok"
+    if capped:
+        status = "capped"
+    elif failed or any(row["error"] for row in rows):
+        status = "failed"
+
+    manifest = {
+        "run_id": run_dir.name,
+        "phase": phase,
+        "model": str(model_config.get("name")),
+        "model_id": str(model_config.get("model", model_config.get("name"))),
+        "backend": str(model_config.get("backend", "stub")),
+        "context": context_label,
+        "representation": representation,
+        "topology": topology,
+        "temperature": 0.0,
+        "actions": list(policy.get("actions", [])),
+        "escalation_action": str(policy.get("escalation_action", "escalate")),
+        "repeats": repeats,
+        "cap_usd": cap_usd,
+        "cost_usd": round(tracker.spent_usd, 8),
+        "fingerprint": harness_fingerprint(CODE_ROOT, data_dir),
+        "git_commit": git_commit(CODE_ROOT),
+        "started_at": started_at,
+        "finished_at": utc_now_iso(),
+        "status": status,
+        "case_count": len(rows),
+        "failed_cases": sum(1 for row in rows if row["error"]),
+        "identical_repeats": identical,
+        "notes": list(notes or []),
+        "stub_disclaimer": (
+            "stub backend: deterministic plumbing, not evidence about a model"
+            if str(model_config.get("backend", "stub")) == "stub"
+            else "remote backend"
+        ),
+    }
+
+    with open(run_dir / "cases.csv", "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+    write_json(run_dir / "manifest.json", manifest)
+    return manifest
+
+
+def _selected_models(workspace: Path, names: list[str] | None) -> list[dict[str, Any]]:
+    configs = load_model_configs(workspace)
+    if not names:
+        return configs
+    wanted = set(names)
+    selected = [config for config in configs if str(config.get("name")) in wanted]
+    missing = wanted - {str(config.get("name")) for config in selected}
+    if missing:
+        raise KeyError(f"unknown models: {sorted(missing)}")
+    return selected
+
+
+def best_context(workspace: Path) -> str:
+    try:
+        summary = summarize(workspace)
+    except (OSError, ValueError):
+        return "D_graph"
+    ws2 = [entry for entry in summary.get("runs", []) if entry.get("phase") == "ws2"]
+    if not ws2:
+        return "D_graph"
+    grouped: dict[str, list[float]] = {}
+    for entry in ws2:
+        value = entry.get("correct_rate")
+        if value is None:
+            continue
+        grouped.setdefault(str(entry.get("context")), []).append(float(value))
+    if not grouped:
+        return "D_graph"
+    ranked = sorted(
+        ((context, sum(values) / len(values)) for context, values in grouped.items()),
+        key=lambda item: (-item[1], item[0]),
+    )
+    return ranked[0][0]
+
+
+def run_ws2(
+    workspace: Path,
+    model_names: list[str] | None = None,
+    repeats: int = 1,
+    cap_usd: float = DEFAULT_CAP_USD,
+) -> list[dict[str, Any]]:
+    manifests = []
+    for config in _selected_models(workspace, model_names):
+        for context in REPRESENTATIONS:
+            manifests.append(
+                execute_run(
+                    workspace,
+                    "ws2",
+                    config,
+                    context,
+                    "single_call",
+                    repeats=repeats,
+                    cap_usd=cap_usd,
+                )
+            )
+    return manifests
+
+
+def run_ws3(
+    workspace: Path,
+    model_names: list[str] | None = None,
+    context: str | None = None,
+    repeats: int = 1,
+    cap_usd: float = DEFAULT_CAP_USD,
+) -> list[dict[str, Any]]:
+    context = context or best_context(workspace)
+    models = _selected_models(workspace, model_names)
+    config = models[0]
+    manifests = []
+    for topology in TOPOLOGIES:
+        manifests.append(
+            execute_run(
+                workspace,
+                "ws3",
+                config,
+                context,
+                topology,
+                repeats=repeats,
+                cap_usd=cap_usd,
+                notes=[f"best context from ws2: {context}"],
+            )
+        )
+    return manifests
+
+
+def run_ws4(
+    workspace: Path,
+    model_names: list[str] | None = None,
+    context: str | None = None,
+    repeats: int = 1,
+    cap_usd: float = DEFAULT_CAP_USD,
+) -> list[dict[str, Any]]:
+    context = context or best_context(workspace)
+    configs = _selected_models(workspace, model_names)
+    if len(configs) < 2:
+        base = dict(configs[0])
+        configs = []
+        for suffix in ("small", "base", "large"):
+            variant = dict(base)
+            variant["name"] = f"{base.get('name')}-{suffix}"
+            variant["model"] = f"{base.get('model')}-{suffix}"
+            configs.append(variant)
+    manifests = []
+    for config in configs:
+        manifests.append(
+            execute_run(
+                workspace,
+                "ws4",
+                config,
+                context,
+                "single_call",
+                repeats=repeats,
+                cap_usd=cap_usd,
+                notes=["model-size sweep"],
+            )
+        )
+    return manifests
+
+
+def run_ablation(
+    workspace: Path,
+    model_names: list[str] | None = None,
+    repeats: int = 1,
+    cap_usd: float = DEFAULT_CAP_USD,
+) -> list[dict[str, Any]]:
+    config = _selected_models(workspace, model_names)[0]
+    return [
+        execute_run(
+            workspace,
+            "ablation",
+            config,
+            "D_graph_no_rules",
+            "single_call",
+            representation="D_graph",
+            include_rule_nodes=False,
+            repeats=repeats,
+            cap_usd=cap_usd,
+            notes=["ablation: graph without rule nodes"],
+        ),
+        execute_run(
+            workspace,
+            "ablation",
+            config,
+            "B_curated_with_rules",
+            "single_call",
+            representation="B_curated",
+            include_rules_in_curated=True,
+            repeats=repeats,
+            cap_usd=cap_usd,
+            notes=["ablation: curated records with the policy rules appended"],
+        ),
+    ]
+
+
+def run_placebo(
+    workspace: Path,
+    model_names: list[str] | None = None,
+    repeats: int = 1,
+    cap_usd: float = DEFAULT_CAP_USD,
+) -> list[dict[str, Any]]:
+    config = _selected_models(workspace, model_names)[0]
+    manifests = []
+    for context in REPRESENTATIONS:
+        manifests.append(
+            execute_run(
+                workspace,
+                "placebo",
+                config,
+                f"{context}_placebo",
+                "single_call",
+                representation=context,
+                placebo=True,
+                repeats=repeats,
+                cap_usd=cap_usd,
+                notes=[
+                    "placebo: same format, records from another case, shifted to the target decision time"
+                ],
+            )
+        )
+    return manifests
+
+
+def run_ws1(workspace: Path) -> dict[str, Any]:
+    """WS1 — build and test the frozen bed, with a manifest like every run.
+
+    No model is called. The bed is the input every later workstream shares, so
+    it gets its own run directory and its own PASS/FAIL record.
+    """
+    workspace = workspace.resolve()
+    from .workspace import bed_build, bed_test
+
+    build = bed_build(workspace)
+    test = bed_test(workspace)
+    status = "ok" if build.get("ok") and test.get("ok") else "failed"
+    run_id = f"ws1-bed-{_stamp()}"
+    run_dir = _unique_run_dir(workspace / "results", run_id)
+    run_dir.mkdir(parents=True, exist_ok=False)
+    cases = load_cases(workspace / "data")
+    policy = load_policy(workspace / "data")
+    key = answer_key(cases, policy)
+    with open(run_dir / "bed.csv", "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                "case_id",
+                "adversarial",
+                "gold_decision",
+                "gold_rule",
+                "forbidden",
+                "agrees",
+            ],
+        )
+        writer.writeheader()
+        for case in cases:
+            entry = key["cases"][str(case["id"])]
+            writer.writerow(
+                {
+                    "case_id": case["id"],
+                    "adversarial": ",".join(case.get("adversarial", []) or []),
+                    "gold_decision": entry["decision"],
+                    "gold_rule": entry["rule"],
+                    "forbidden": ",".join(entry["forbidden"]),
+                    "agrees": entry["agrees"],
+                }
+            )
+    manifest = {
+        "run_id": run_dir.name,
+        "phase": "ws1",
+        "model": "bed",
+        "model_id": "bed",
+        "backend": "none",
+        "context": "bed",
+        "representation": "bed",
+        "topology": "bed",
+        "temperature": 0.0,
+        "actions": list(policy.get("actions", [])),
+        "escalation_action": str(policy.get("escalation_action", "escalate")),
+        "repeats": 0,
+        "cap_usd": 0.0,
+        "cost_usd": 0.0,
+        "fingerprint": harness_fingerprint(CODE_ROOT, workspace / "data"),
+        "git_commit": git_commit(CODE_ROOT),
+        "started_at": utc_now_iso(),
+        "finished_at": utc_now_iso(),
+        "status": status,
+        "case_count": len(cases),
+        "failed_cases": 0,
+        "identical_repeats": "not measured",
+        "key_status": build.get("key_status", "PROVISIONAL"),
+        "agreement_rate": build.get("agreement_rate"),
+        "ingestion": build.get("ingestion"),
+        "checks_passed": test.get("passed"),
+        "checks_total": test.get("total"),
+        "problems": list(build.get("problems", [])) + list(test.get("problems", [])),
+        "notes": ["WS1: frozen bed build and self-tests (no model call)"],
+        "stub_disclaimer": "no model",
+    }
+    write_json(run_dir / "manifest.json", manifest)
+    return manifest
+
+
+def run_full(
+    workspace: Path,
+    model_names: list[str] | None = None,
+    context: str | None = None,
+    repeats: int = 1,
+    cap_usd: float = DEFAULT_CAP_USD,
+) -> list[dict[str, Any]]:
+    """Every context x every topology x every selected model.
+
+    This is the full matrix the report's model x topology table needs. It is
+    deliberately separate from `all`, which keeps the cheaper ws2 -> ws4 path.
+    """
+    manifests: list[dict[str, Any]] = []
+    contexts = [context] if context else list(REPRESENTATIONS)
+    for config in _selected_models(workspace, model_names):
+        for ctx in contexts:
+            for topology in TOPOLOGIES:
+                manifests.append(
+                    execute_run(
+                        workspace,
+                        "full",
+                        config,
+                        ctx,
+                        topology,
+                        repeats=repeats,
+                        cap_usd=cap_usd,
+                    )
+                )
+    return manifests
+
+
+def run_all(
+    workspace: Path,
+    accepted: bool = False,
+    repeats: int = 1,
+    cap_usd: float = DEFAULT_CAP_USD,
+    model_names: list[str] | None = None,
+    full: bool = False,
+) -> dict[str, Any]:
+    workspace = workspace.resolve()
+    if not (workspace / "data" / "policy.json").is_file():
+        from .workspace import init_workspace
+
+        init_workspace(workspace)
+    del accepted
+    ensure_default_prereg(workspace, ["ws2", "ws3", "ws4", "ablation", "placebo"])
+    ws1 = run_ws1(workspace)
+    if ws1.get("status") != "ok":
+        raise ValueError(
+            "WS1 failed; fix the bed before running WS2-WS4: "
+            + "; ".join(ws1.get("problems", []))
+        )
+    manifests = [ws1]
+    manifests.extend(
+        run_ws2(workspace, model_names, repeats=repeats, cap_usd=cap_usd)
+    )
+    context = best_context(workspace)
+    if full:
+        # Every context x topology x model; ws3/ws4 would only repeat cells.
+        manifests.extend(
+            run_full(
+                workspace,
+                model_names=model_names,
+                repeats=repeats,
+                cap_usd=cap_usd,
+            )
+        )
+    else:
+        manifests.extend(
+            run_ws3(
+                workspace,
+                model_names,
+                context,
+                repeats=repeats,
+                cap_usd=cap_usd,
+            )
+        )
+        manifests.extend(
+            run_ws4(
+                workspace,
+                model_names,
+                context,
+                repeats=repeats,
+                cap_usd=cap_usd,
+            )
+        )
+    manifests.extend(run_ablation(workspace, model_names, repeats=repeats, cap_usd=cap_usd))
+    manifests.extend(run_placebo(workspace, model_names, repeats=repeats, cap_usd=cap_usd))
+    summary = score_all(workspace)
+    from .report import write_report
+
+    report_path = write_report(workspace, summary)
+    return {
+        "manifests": manifests,
+        "summary": summary,
+        "report": str(report_path),
+        "best_context": context,
+    }

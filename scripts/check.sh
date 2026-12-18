@@ -62,7 +62,8 @@ EOF
 "$PY" -m unittest discover -s tests -v || fail "unit tests failed"
 
 # 4. End-to-end on the bundled demo bed, offline stub backend
-WS="$(mktemp -d)"
+WS="$(mktemp -d 2>/dev/null || mktemp -d "${TMPDIR:-/tmp}/oic-bench-check.XXXXXX" 2>/dev/null || mktemp -d "${PWD}/.oic-bench-check.XXXXXX")"
+[ -n "$WS" ] || fail "cannot create a temporary workspace"
 cleanup() { rm -rf "$WS"; }
 trap cleanup EXIT
 

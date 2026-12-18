@@ -13,6 +13,8 @@ does and does not support.
 - The bundled demo uses a deterministic `stub` backend. It is **plumbing, not evidence about a
   model**; the report labels it everywhere.
 
+One page for sponsors: [`EXECUTIVE-BRIEF.md`](EXECUTIVE-BRIEF.md).
+
 ## For the OIC team — one script, three answers
 
 You need Python 3.10+ and one model endpoint. You do **not** need OpenFabriq, our repository rules,

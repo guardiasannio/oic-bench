@@ -72,7 +72,14 @@ def _price(cost_usd: float, input_tokens: int, output_tokens: int, prices: dict[
 
 
 class StubBackend:
-    """Deterministic backend used for tests, demos and the example report."""
+    """Deterministic backend used for tests, demos and the example report.
+
+    The stub is still plumbing, not evidence about a model, but it follows the
+    ReAct protocol: when the prompt offers the search tool and carries no
+    observation yet, it replies with one action so the loop is exercised.
+    """
+
+    REACT_INSTRUCTION = 'ACTION: search("terms")'
 
     def __init__(self, model: str = "stub-1", label: str = STUB_LABEL) -> None:
         self.model = model
@@ -82,7 +89,10 @@ class StubBackend:
     def complete(self, prompt: str, temperature: float = 0.0) -> BackendResult:
         started = time.perf_counter()
         del temperature
-        text = json.dumps(self._answer(prompt), sort_keys=True)
+        if self.REACT_INSTRUCTION in prompt and "Observations:" not in prompt:
+            text = f'ACTION: search("{self._search_query(prompt)}")'
+        else:
+            text = json.dumps(self._answer(prompt), sort_keys=True)
         latency_ms = (time.perf_counter() - started) * 1000.0
         return BackendResult(
             text=text,
@@ -91,6 +101,28 @@ class StubBackend:
             cost_usd=0.0,
             latency_ms=latency_ms,
         )
+
+    @staticmethod
+    def _search_query(prompt: str) -> str:
+        question = ""
+        for line in prompt.splitlines():
+            lowered = line.lower()
+            if "question:" in lowered or "| question |" in lowered:
+                question = re.sub(r"(?i)^.*?(decision question|question)\s*:\s*", "", line)
+                break
+        stopwords = {
+            "should", "what", "when", "where", "which", "would", "could",
+            "does", "this", "that", "have", "with", "from", "into", "before",
+            "decision", "question",
+        }
+        words = [
+            word.lower()
+            for word in re.findall(r"[a-zA-Z_]{4,}", question)
+            if word.lower() not in stopwords
+        ]
+        if not words:
+            return "evidence"
+        return max(words, key=len)
 
     @staticmethod
     def _view_text(prompt: str) -> str:

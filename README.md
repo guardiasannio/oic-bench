@@ -123,12 +123,15 @@ small local model may need several attempts; use a strong model for a first draf
 - **Double answer key** — a deterministic rules engine writes gold; a second blind engine sees only
   the policy. Agreement is reported and the key stays `PROVISIONAL` until an expert signs it.
 - **Nine topologies** — `single_call`, `react`, `plan_execute`, `supervisor`, `verifier`,
-  `fixed_pipeline`, `reflexion`, `tree_of_thoughts`, `state_machine`. A verifier's unparseable
-  verdict is fail-open, consistently.
+  `fixed_pipeline`, `reflexion`, `tree_of_thoughts`, `state_machine`. Three different
+  tree-of-thoughts branch lenses, scored and pruned; a guarded state-machine graph; a ReAct
+  loop that runs an action -> observation -> decision cycle. A verifier's unparseable verdict
+  is fail-open, consistently.
 - **Honest baselines** — `always_no_intervention`, `always_escalate`, `always_intervene`, and the
   deterministic rules engine declared as a **circular design premise**.
-- **Artifacts** — CSV per case and manifest JSON per run (model, cost, fingerprint over bed+code,
-  git commit, timestamp). Failed and capped runs are kept.
+- **Artifacts** — CSV per case, `raw.jsonl` with per-step prompt/output hashes and notes, and
+  manifest JSON per run (model, cost, fingerprint over bed+code, git commit, timestamp). Failed
+  and capped runs are kept.
 - **Statistics** — exact two-tailed McNemar on correct-only discordant pairs; key-sensitivity
   rescoring under perturbed gold keys, with a statement about whether the ranking survives.
 - **Report** — one offline HTML file: executive brief, Workstreams WS1–WS4, ingestion effort,

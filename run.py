@@ -35,6 +35,12 @@ if sys.version_info < (3, 10):
     )
     raise SystemExit(2)
 
+from oic_bench.backends import (
+    CostTracker,
+    WatsonxBackend,
+    load_model_configs,
+    save_model_configs,
+)
 from oic_bench.bed import answer_key, load_cases, load_policy
 from oic_bench.generate_bed import generate_bed
 from oic_bench.runner import run_all
@@ -42,6 +48,7 @@ from oic_bench.setup_wizard import (
     CURVEBEND_DEFAULT_MODEL,
     CURVEBEND_URL,
     run_setup,
+    save_credential,
 )
 from oic_bench.workspace import init_workspace
 
@@ -91,6 +98,24 @@ def _discover_models(url: str, key_env: str) -> list[str]:
     ]
 
 
+def _watsonx_entries(
+    models: list[str], url: str, key_env: str, project: str
+) -> list[dict[str, str]]:
+    return [
+        {
+            "name": f"watsonx-{model}",
+            "backend": "watsonx",
+            "model": model,
+            "project": project,
+            "url": url,
+            "key_env": key_env,
+            "label": f"watsonx:{model}",
+        }
+        for model in models
+        if model
+    ]
+
+
 def _pick_default(ids: list[str]) -> str:
     for needle in ("deepseek-v4.1", "deepseek-v4", "granite-5", "granite"):
         for model_id in ids:
@@ -124,6 +149,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--yes", action="store_true", help="no prompts; all values must be flags")
     parser.add_argument("--skip-verify", action="store_true", help="save the model without a probe")
     parser.add_argument("--cap-usd", type=float, default=2.0, help="hard cost cap per process")
+    parser.add_argument(
+        "--watsonx-test-model",
+        action="append",
+        dest="watsonx_test_model",
+        help="add a watsonx model to the WS4 sweep (repeatable)",
+    )
+    parser.add_argument("--watsonx-project")
+    parser.add_argument("--watsonx-key-env")
+    parser.add_argument("--watsonx-url")
     args = parser.parse_args(argv)
 
     root = Path(args.workspace).expanduser().resolve()
@@ -242,6 +276,63 @@ def main(argv: list[str] | None = None) -> int:
         print(f"setup failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
 
+    primary_name = str((setup.get("config") or {}).get("name", ""))
+    test_models = [str(item) for item in (args.watsonx_test_model or [])]
+    if interactive and provider != "watsonx":
+        answer = input(
+            "\n4/4  Add IBM watsonx.ai models to the WS4 sweep? [y/N] "
+        ).strip().lower()
+        if answer in {"y", "yes"}:
+            chosen = input(
+                "     watsonx model ids (comma-separated) "
+                "[meta-llama/llama-3-3-70b-instruct]: "
+            ).strip()
+            test_models = [item.strip() for item in chosen.split(",") if item.strip()] or [
+                "meta-llama/llama-3-3-70b-instruct"
+            ]
+    if test_models:
+        watsonx_url = args.watsonx_url or "https://us-south.ml.cloud.ibm.com"
+        watsonx_key_env = args.watsonx_key_env or "WATSONX_APIKEY"
+        watsonx_project = args.watsonx_project or os.environ.get("WATSONX_PROJECT_ID")
+        if not watsonx_project and interactive:
+            watsonx_project = input("     watsonx project id: ").strip()
+        if not watsonx_project:
+            print("watsonx models skipped: project id missing", file=sys.stderr)
+            test_models = []
+        if test_models and not os.environ.get(watsonx_key_env):
+            if interactive:
+                watsonx_credential = getpass.getpass(f"     {watsonx_key_env}: ").strip()
+                if watsonx_credential:
+                    save_credential(root, watsonx_key_env, watsonx_credential)
+            else:
+                print(f"watsonx models skipped: {watsonx_key_env} is empty", file=sys.stderr)
+                test_models = []
+        if test_models:
+            try:
+                WatsonxBackend(
+                    model=test_models[0],
+                    tracker=CostTracker(cap_usd=0.0),
+                    project=watsonx_project,
+                    url=watsonx_url,
+                    key_env=watsonx_key_env,
+                )._token()
+            except Exception as exc:  # noqa: BLE001
+                print(
+                    f"watsonx models skipped: {type(exc).__name__}: {exc}",
+                    file=sys.stderr,
+                )
+                test_models = []
+        if test_models:
+            configs = load_model_configs(root)
+            names = {str(item.get("name")) for item in configs}
+            for entry in _watsonx_entries(
+                test_models, watsonx_url, watsonx_key_env, watsonx_project
+            ):
+                if entry["name"] not in names:
+                    configs.append(entry)
+            save_model_configs(root, configs)
+            print(f"     watsonx models added for WS4: {', '.join(test_models)}")
+
     cases = list((root / "data" / "cases").glob("*.json"))
     if not (root / "data" / "policy.json").is_file() or not cases:
         print("Building the bed from the description ...")
@@ -285,7 +376,13 @@ def main(argv: list[str] | None = None) -> int:
 
     print("Running WS1-WS4 ...")
     try:
-        result = run_all(root, accepted=True, cap_usd=args.cap_usd)
+        result = run_all(
+            root,
+            accepted=True,
+            cap_usd=args.cap_usd,
+            model_names=[primary_name] if primary_name else None,
+            test_model_names=None,
+        )
     except Exception as exc:  # noqa: BLE001
         print(f"run failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         print("The failed run is kept under results/.", file=sys.stderr)

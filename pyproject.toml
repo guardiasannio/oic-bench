@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oic-bench"
+version = "0.1.0"
+description = "Context engineering evaluation harness: does packaging knowledge change agent decisions?"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "OIC team" }]
+keywords = ["evaluation", "context-engineering", "agents", "benchmark"]
+dependencies = []
+
+[project.scripts]
+oic-bench = "oic_bench.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["oic_bench*"]
+
+[tool.setuptools.package-data]
+oic_bench = ["bed_data/*.json", "bed_data/cases/*.json"]

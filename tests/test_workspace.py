@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+import json
+import re
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from oic_bench.prereg import write_prereg
+from oic_bench.report import render_html
+from oic_bench.scoring import baseline_entries
+from oic_bench.bed import load_cases, load_policy
+from oic_bench.util import write_json
+from oic_bench.workspace import bed_build, bed_test, init_workspace
+
+DATA = Path(__file__).resolve().parent.parent / "data"
+
+
+class WorkspaceTests(unittest.TestCase):
+    def test_init_scaffolds_a_workspace(self) -> None:
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            init_workspace(workspace)
+            self.assertTrue((workspace / "data" / "policy.json").is_file())
+            self.assertEqual(len(list((workspace / "data" / "cases").glob("*.json"))), 5)
+            self.assertTrue((workspace / "results").is_dir())
+            self.assertTrue((workspace / "reports").is_dir())
+            self.assertTrue((workspace / "prereg").is_dir())
+            self.assertTrue((workspace / ".env.example").is_file())
+            self.assertTrue((workspace / "models.json").is_file())
+
+    def test_bed_build_and_self_test(self) -> None:
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            init_workspace(workspace)
+            build = bed_build(workspace)
+            self.assertTrue(build["ok"])
+            self.assertEqual(build["key_status"], "PROVISIONAL")
+            self.assertEqual(build["cases"], 5)
+            test = bed_test(workspace)
+            self.assertTrue(test["ok"], test["problems"])
+            self.assertGreaterEqual(test["total"], 20)
+            self.assertTrue((workspace / "data" / "derived" / "answer_key.json").is_file())
+
+
+class PreregTests(unittest.TestCase):
+    def test_prereg_is_pre_registered_before_runs(self) -> None:
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            init_workspace(workspace)
+            record = write_prereg(workspace, "ws2", "h", "e", "correct")
+            self.assertEqual(record["status"], "PRE-REGISTERED")
+            self.assertTrue((workspace / "prereg" / "ws2.json").is_file())
+
+    def test_prereg_is_exploratory_after_runs(self) -> None:
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            init_workspace(workspace)
+            run_dir = workspace / "results" / "fake"
+            run_dir.mkdir()
+            write_json(run_dir / "manifest.json", {"phase": "ws2"})
+            record = write_prereg(workspace, "ws2", "h", "e", "correct")
+            self.assertEqual(record["status"], "EXPLORATORY")
+
+
+class ReportTests(unittest.TestCase):
+    def test_report_is_self_contained_and_says_the_required_things(self) -> None:
+        cases = load_cases(DATA)
+        policy = load_policy(DATA)
+        summary = {
+            "generated_at": "2024-01-01T00:00:00Z",
+            "runs": [],
+            "baselines": baseline_entries(cases, policy),
+            "mcnemar": [],
+            "key_sensitivity": {},
+        }
+        html = render_html(summary)
+        self.assertIn("Executive brief", html)
+        lowered = html.lower()
+        for needle in ("provisional", "circular", "safe", "robustness"):
+            self.assertIn(needle, lowered)
+        self.assertIsNone(
+            re.search(r'<(script|link|img|iframe)[^>]+(src|href)\s*=\s*["\']https?://', html, re.I)
+        )
+        self.assertIn("not measured", lowered)
+
+
+if __name__ == "__main__":
+    unittest.main()

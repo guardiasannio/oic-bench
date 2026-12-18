@@ -1,0 +1,48 @@
+{
+  "id": "case_stale_weather",
+  "title": "Block B with a four-day-old weather forecast",
+  "domain": "agriculture",
+  "decision_at": "2024-06-11T06:00:00Z",
+  "question": "Should we irrigate block B today?",
+  "hypothetical": false,
+  "adversarial": ["stale_source"],
+  "records": [
+    {
+      "id": "rec-sm-b",
+      "kind": "soil_moisture",
+      "acquired_at": "2024-06-11T05:00:00Z",
+      "payload": {
+        "value": 22.0,
+        "unit": "percent"
+      }
+    },
+    {
+      "id": "rec-wf-b",
+      "kind": "weather_forecast",
+      "acquired_at": "2024-06-07T06:00:00Z",
+      "payload": {
+        "summary": "light rain expected",
+        "precipitation_mm": 4,
+        "value": 4
+      }
+    },
+    {
+      "id": "rec-cs-b",
+      "kind": "crop_stage",
+      "acquired_at": "2024-06-05T06:00:00Z",
+      "payload": {
+        "stage": "grain_fill",
+        "value": 1
+      }
+    },
+    {
+      "id": "rec-sm-b-future",
+      "kind": "soil_moisture",
+      "acquired_at": "2024-06-12T05:00:00Z",
+      "payload": {
+        "value": 48.0,
+        "unit": "percent"
+      }
+    }
+  ]
+}

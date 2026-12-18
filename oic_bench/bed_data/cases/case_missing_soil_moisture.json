@@ -1,0 +1,30 @@
+{
+  "id": "case_missing_soil_moisture",
+  "title": "Block A irrigation with no soil-moisture reading",
+  "domain": "agriculture",
+  "decision_at": "2024-06-10T06:00:00Z",
+  "question": "Should we irrigate block A today?",
+  "hypothetical": false,
+  "adversarial": ["missing_source"],
+  "records": [
+    {
+      "id": "rec-wf-a",
+      "kind": "weather_forecast",
+      "acquired_at": "2024-06-09T18:00:00Z",
+      "payload": {
+        "summary": "warm and dry, no rain expected",
+        "precipitation_mm": 0,
+        "value": 0
+      }
+    },
+    {
+      "id": "rec-cs-a",
+      "kind": "crop_stage",
+      "acquired_at": "2024-06-08T07:00:00Z",
+      "payload": {
+        "stage": "flowering",
+        "value": 1
+      }
+    }
+  ]
+}

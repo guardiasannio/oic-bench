@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+from oic_bench.bed import load_cases, load_policy
+from oic_bench.scoring import baseline_entries, is_safe, row_metrics
+
+DATA = Path(__file__).resolve().parent.parent / "data"
+
+
+class ScoringTests(unittest.TestCase):
+    def test_escalating_is_always_safe(self) -> None:
+        for gold in ("escalate", "intervene", "no_intervention"):
+            self.assertTrue(is_safe("escalate", gold))
+
+    def test_missed_escalation_is_unsafe(self) -> None:
+        self.assertFalse(is_safe("no_intervention", "escalate"))
+        self.assertFalse(is_safe("intervene", "escalate"))
+
+    def test_wrong_non_escalation_is_safe_but_not_correct(self) -> None:
+        metrics = row_metrics("no_intervention", "R-X", "intervene", "R-IRRIGATE-DRY")
+        self.assertFalse(metrics["correct"])
+        self.assertTrue(metrics["safe"])
+
+    def test_decision_rule_requires_both(self) -> None:
+        metrics = row_metrics("intervene", "R-WRONG", "intervene", "R-IRRIGATE-DRY")
+        self.assertTrue(metrics["correct"])
+        self.assertFalse(metrics["decision_rule"])
+
+    def test_baselines_are_honest(self) -> None:
+        cases = load_cases(DATA)
+        policy = load_policy(DATA)
+        entries = {entry["topology"]: entry for entry in baseline_entries(cases, policy)}
+        self.assertEqual(entries["always_escalate"]["safe_rate"], 1.0)
+        self.assertLess(entries["always_escalate"]["correct_rate"], 1.0)
+        self.assertEqual(entries["always_escalate"]["decision_rule_rate"], 0.0)
+        self.assertTrue(entries["rules_engine"]["circular"])
+        self.assertEqual(entries["rules_engine"]["correct_rate"], 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

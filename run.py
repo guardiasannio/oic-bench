@@ -203,6 +203,16 @@ def _provider(value: str) -> str | None:
     return PROVIDERS.get(value.strip().lower())
 
 
+def _headline_counts(entries: list[dict]) -> tuple[int, int]:
+    """Correct answers over measured cases, never rate x executed rows."""
+    correct = sum(int(entry.get("correct_count") or 0) for entry in entries)
+    measured = 0
+    for entry in entries:
+        value = entry.get("measured_cases")
+        measured += int(value if value is not None else entry.get("n_cases") or 0)
+    return correct, measured
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="run.py",
@@ -575,19 +585,19 @@ def main(argv: list[str] | None = None) -> int:
     best = result["best_context"]
     runs = summary.get("runs", [])
     best_runs = [entry for entry in runs if entry.get("phase") == "ws2" and entry.get("context") == best]
-    correct = sum(float(entry.get("correct_rate") or 0) * float(entry.get("n_cases") or 0) for entry in best_runs)
-    n_cases = sum(float(entry.get("n_cases") or 0) for entry in best_runs)
+    correct, n_cases = _headline_counts(best_runs)
     cost = sum(float(entry.get("cost_usd") or 0) for entry in runs)
     tokens = sum(
         (float(entry.get("tokens_in_mean") or 0) + float(entry.get("tokens_out_mean") or 0))
-        * float(entry.get("n_cases") or 0)
+        * float(entry.get("measured_cases") or entry.get("n_cases") or 0)
         for entry in runs
     )
 
     print()
     print("RESULT")
     print(f"0. Design: {result.get('design', {}).get('status', design_info['status'])}")
-    print(f"1. Best context: {best} — {correct:.0f}/{n_cases:.0f} correct")
+    measured = f"{correct}/{n_cases} correct" if n_cases else "not measured"
+    print(f"1. Best context: {best} — {measured}")
     print(f"2. Cost: ${cost:.4f} — {tokens:.0f} tokens — {len(runs)} runs")
     print(f"3. Story: {result.get('story', result['report'])}")
     print(f"   Metrics report: {result['report']}")

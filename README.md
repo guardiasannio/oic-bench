@@ -5,7 +5,8 @@ decisions when the model and the prompt are held fixed.
 
 The same frozen facts are wrapped in four representations. One policy. Several reasoning
 topologies. Four metrics: `correct`, `decision+rule`, `rule cited`, `safe`, plus the counts that
-keep safety honest: needless escalations and missed interventions. Every run produces a per-case
+keep safety honest: needless escalations and missed decisive actions (reported as missed
+interventions when the policy declares a no-action action). Every run produces a per-case
 CSV, a JSON manifest with a harness fingerprint, and a self-contained HTML report that says what the
 data does and does not support.
 
@@ -215,7 +216,7 @@ labelled exactly `main with unmet preconditions` everywhere.
   every skipped model, ingestion effort, interactive explorer, where the advantage lives, context ×
   model views per provider group with correct / decision+rule in every cell, a combination
   leaderboard over context × topology × model (not only marginal winners) carrying correct,
-  decision+rule, rule cited, safe, needless escalations and missed interventions, a **safe is not
+  decision+rule, rule cited, safe, needless escalations and missed decisive actions, a **safe is not
   useful** table that ties the caveat to those counts, the full model × topology table with
   coverage, cost per correct answer both per cell and per provider group (local marginal compute
   $0 plus the unmeasured local TCO vs a dated hosted list price), tokens, steps, latency p50/p95
@@ -234,7 +235,7 @@ comparison boring:
 4. Keep the reasoner away from raw evidence. It sees a permitted view, not the case file.
 5. Separate the key from the reasoner. Gold is computed before any model runs.
 6. Report the floors. `always_escalate` maxes safety and solves nothing: the report counts its
-   needless escalations and its missed interventions next to `safe`.
+   needless escalations and its missed decisive actions next to `safe`.
 7. Pre-register. Post-hoc findings are labelled `EXPLORATORY`.
 8. Keep failed runs. Deleting them is how benchmarks lie.
 9. Compare paired, exact, and small. Five cases do not produce certainty.

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .groups import GROUP_LABELS, GROUPS, group_of
+from .scoring import NO_ACTION_NAMES, missed_action_label
 from .topologies import TOPOLOGIES
 from .util import utc_now_iso, write_text
 
@@ -41,6 +42,38 @@ def _fmt_ms(value: Any) -> str:
 
 def _mean(values: list[float]) -> float | None:
     return (sum(values) / len(values)) if values else None
+
+
+def _policy_actions(summary: dict[str, Any]) -> tuple[str, ...]:
+    policy = summary.get("policy") or {}
+    return tuple(str(action) for action in (policy.get("actions") or ()))
+
+
+def _missed_label(summary: dict[str, Any]) -> str:
+    """Column label for a decisive gold action the model did not take.
+
+    The scorer writes the label from the policy's action vocabulary; when a
+    hand-built summary omits it, derive it from the declared actions and fall
+    back to the generic wording rather than assuming an agriculture policy.
+    """
+    label = str(summary.get("missed_action_label") or "").strip()
+    if label:
+        return label
+    actions = _policy_actions(summary)
+    if not actions:
+        return "Missed decisive actions"
+    return missed_action_label(actions)
+
+
+def _decisive_actions(summary: dict[str, Any]) -> list[str]:
+    """Gold actions that are neither the escalation nor a declared no-action."""
+    actions = _policy_actions(summary)
+    policy = summary.get("policy") or {}
+    escalation = str(policy.get("escalation_action") or "escalate")
+    no_action = next((action for action in actions if action in NO_ACTION_NAMES), None)
+    return sorted(
+        {action for action in actions if action != escalation and action != no_action}
+    )
 
 
 def _group_mean(entries: list[dict[str, Any]], key: str, field: str) -> dict[str, float]:
@@ -701,6 +734,7 @@ def _combination_html(summary: dict[str, Any]) -> str:
         ),
     )[:20]
     rows = []
+    missed_label = _missed_label(summary)
     for entry in ordered:
         rows.append(
             "<tr>"
@@ -730,12 +764,15 @@ def _combination_html(summary: dict[str, Any]) -> str:
         "not automatically the best combination. <strong>Provider error is not a wrong "
         "answer.</strong> Failed cases are excluded from the accuracy denominator and "
         "shown as <em>partial</em> or <em>failed</em>; coverage falls instead, so a cell "
-        "with a timeout is never a clean full bed.</p>"
+        "with a timeout is never a clean full bed. "
+        f"<strong>{html.escape(missed_label)}</strong> counts a decisive gold action — "
+        "neither the escalation action nor a no-action action — that the model replaced "
+        "with another non-escalation action.</p>"
         "<div class=\"table-wrap\"><table><thead><tr>"
         "<th>Provider group</th><th>Model</th><th>Context</th><th>Topology</th>"
         "<th>Correct</th><th>Decision+rule</th><th>Rule cited</th><th>Safe</th>"
         "<th>Coverage</th><th>Failed</th><th>Error rate</th><th>Status</th>"
-        "<th>Needless escalations</th><th>Missed interventions</th>"
+        f"<th>Needless escalations</th><th>{html.escape(missed_label)}</th>"
         "<th>USD / correct answer</th><th>p95 latency</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
     )
@@ -879,11 +916,20 @@ def _usefulness_html(summary: dict[str, Any]) -> str:
                 f"<strong>{int(escalation_floor.get('needless_escalations') or 0)}</strong> "
                 "needless escalations.</p>"
             )
+    missed_label = _missed_label(summary)
+    decisive = _decisive_actions(summary)
+    decisive_note = (
+        "; here the decisive actions are "
+        + ", ".join(f"<code>{html.escape(action)}</code>" for action in decisive)
+        if decisive
+        else ""
+    )
     return (
         "<p class=\"lede\"><strong>Safe is not useful.</strong> Escalating every case is "
         "100% safe and still wrong: the table counts the needless escalations (the gold "
-        "was not escalation) and the missed interventions (the gold was a non-escalation "
-        "decisive action and the model chose another non-escalation action). "
+        f"was not escalation) and the {html.escape(missed_label).lower()} (the gold was "
+        "a decisive action — neither the escalation action nor a no-action action"
+        f"{decisive_note} — and the model chose another non-escalation action). "
         + loss_note
         + "</p>"
         + mix_note
@@ -891,7 +937,7 @@ def _usefulness_html(summary: dict[str, Any]) -> str:
         "<th>Phase</th><th>Provider group</th><th>Model</th><th>Context</th><th>Topology</th>"
         "<th>Correct</th><th>Decision+rule</th><th>Safe</th><th>Failed</th>"
         "<th>Status</th><th>Needless escalations</th>"
-        "<th>Missed interventions</th><th>Utility</th>"
+        f"<th>{html.escape(missed_label)}</th><th>Utility</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
     )
 
@@ -1232,7 +1278,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
     <ul>
       {key_caveat}
       <li><strong>The rules reference is circular by construction</strong>: the gold engine and the declared rules baseline share the same policy.</li>
-      <li><strong>Safe is not useful.</strong> The always-escalation baseline can max the safe metric while producing needless escalations and missing every intervention; the usefulness table shows both counts.</li>
+      <li><strong>Safe is not useful.</strong> The always-escalation baseline can max the safe metric while producing needless escalations and missing every decisive action; the usefulness table shows both counts.</li>
       <li><strong>Reproducibility is not robustness.</strong> Byte-identical temperature-0 repeats show determinism, not stability under paraphrase or distribution shift.</li>
       <li>The stub backend is plumbing, not evidence about a model. If a table is empty, the value is not measured, never zero.</li>
       <li>Coverage is declared. A partial model &times; topology matrix is not a full matrix.</li>

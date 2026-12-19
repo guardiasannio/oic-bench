@@ -217,6 +217,52 @@ class ReportUsefulnessTests(unittest.TestCase):
         self.assertIn("A signed loss matrix is present", html)
 
 
+class ReportMissedActionTests(unittest.TestCase):
+    """The column must be named for the policy's vocabulary, not for agriculture."""
+
+    PHYSICAL_AI_POLICY = {
+        "actions": ["substitute", "reject", "escalate"],
+        "escalation_action": "escalate",
+        "default_decision": "escalate",
+    }
+    AGRICULTURE_POLICY = {
+        "actions": ["no_intervention", "intervene", "escalate"],
+        "escalation_action": "escalate",
+        "default_decision": "no_intervention",
+    }
+
+    def test_physical_ai_says_missed_decisive_actions(self) -> None:
+        summary = _summary([_entry("pa-model", missed=2)])
+        summary["policy"] = dict(self.PHYSICAL_AI_POLICY)
+        summary.pop("missed_action_label", None)  # derive it from the policy
+        html = render_html(summary)
+        self.assertIn("Missed decisive actions", html)
+        self.assertNotIn("Missed interventions", html)
+        self.assertNotIn("missed interventions", html)
+        self.assertIn(">2<", html)
+        self.assertIn("<code>reject</code>", html)
+        self.assertIn("<code>substitute</code>", html)
+        self.assertIn("neither the escalation action nor a no-action action", html)
+
+    def test_agriculture_keeps_the_intervention_wording(self) -> None:
+        summary = _summary([_entry("agri-model", missed=3)])
+        summary["policy"] = dict(self.AGRICULTURE_POLICY)
+        summary.pop("missed_action_label", None)
+        html = render_html(summary)
+        self.assertIn("Missed interventions", html)
+        self.assertNotIn("Missed decisive actions", html)
+        self.assertIn(">3<", html)
+        self.assertIn("<code>intervene</code>", html)
+
+    def test_the_scorer_supplies_the_label_to_the_report(self) -> None:
+        summary = _summary([_entry("pa-model", missed=2)])
+        summary["policy"] = dict(self.PHYSICAL_AI_POLICY)
+        summary["missed_action_label"] = "Missed decisive actions"
+        html = render_html(summary)
+        self.assertIn("Missed decisive actions", html)
+        self.assertNotIn("Missed interventions", html)
+
+
 class ReportCostTests(unittest.TestCase):
     def test_local_and_hosted_costs_use_different_bases(self) -> None:
         local = _entry("local-model", group="local", cost=0.0, correct_count=10)

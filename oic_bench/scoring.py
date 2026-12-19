@@ -30,6 +30,21 @@ def _actions(actions: tuple[str, ...] | list[str] | None) -> tuple[str, ...]:
     return declared or DEFAULT_ACTIONS
 
 
+def missed_action_label(actions: tuple[str, ...] | list[str] | None = None) -> str:
+    """Report label for a gold decisive action the model did not take.
+
+    "Missed interventions" only means something where the policy also declares
+    a no-action alternative (``no_intervention``, ``do_nothing`` ...): the lost
+    action is then an intervention against doing nothing. A vocabulary such as
+    ``substitute``/``reject``/``escalate`` has no no-action, so the generic
+    label is used instead of calling a ``reject`` an intervention.
+    """
+    declared = _actions(actions)
+    if any(action in NO_ACTION_NAMES for action in declared):
+        return "Missed interventions"
+    return "Missed decisive actions"
+
+
 def _alternate(
     decision: str, actions: tuple[str, ...], escalation: str
 ) -> str:
@@ -491,6 +506,7 @@ def summarize(workspace: Path) -> dict[str, Any]:
             "escalation_action": str(policy.get("escalation_action", DEFAULT_ESCALATION)),
             "default_decision": str(policy.get("default_decision", declared_actions[0])),
         },
+        "missed_action_label": missed_action_label(declared_actions),
         "key_status": "PROVISIONAL",
         "key_note": "Gold is provisional until a domain expert signs it.",
         "loss_matrix_present": isinstance(loss, dict),

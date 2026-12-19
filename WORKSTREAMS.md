@@ -119,7 +119,7 @@ that states which workstreams were measured and which were not. A full run cover
 4 contexts × 9 topologies × every selected model with the provider group carried on every
 manifest; the report gives a context × model view per group with correct / decision+rule in
 every cell, a combination leaderboard over context × topology × model with rule citation,
-needless escalations and missed interventions, a **safe is not useful** table, and cost per
+needless escalations and missed decisive actions, a **safe is not useful** table, and cost per
 correct answer per cell and per group with the local-TCO/build caveat. If the full matrix is too
 large, `--fraction` runs a deterministic subset and every manifest and the report label it
 `fractional`; it is never reported as full.

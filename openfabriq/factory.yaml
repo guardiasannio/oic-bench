@@ -15,7 +15,7 @@ checks: [check]
 
 limits:
   usd_per_run: 100
-  usd_per_day: 1000
+  usd_per_day: 10000
   minutes_per_run: 60
 
 # A comment does not start a run: activation is a label applied by a maintainer.

@@ -325,6 +325,24 @@ class TopologyMechanismTests(unittest.TestCase):
         self.assertIn("CHECK -> ESCALATE", " ".join(uncertain.notes))
         self.assertEqual(uncertain.decision, "escalate")
 
+    def test_state_machine_escalates_an_unrecognised_evidence_status(self) -> None:
+        # A declared status outside the known vocabulary is unknown, so the
+        # INTAKE guard must stop the graph even when the model proposed a
+        # non-escalation decision in the same reply.
+        result, backend = _run(
+            "state_machine",
+            [
+                '{"evidence_status": "hypothetical", "rule": "R-HYPOTHETICAL", '
+                '"decision": "intervene"}',
+                DECISION,
+            ],
+        )
+        self.assertEqual(result.calls, 2)
+        self.assertEqual(result.decision, "escalate")
+        self.assertIn("INTAKE -> ESCALATE", " ".join(result.notes))
+        self.assertIn("STATE ESCALATE", backend.prompts[1])
+        self.assertIn("evidence_status=hypothetical", backend.prompts[1])
+
 
 class RunArtifactTests(unittest.TestCase):
     def test_each_ws3_run_writes_raw_jsonl_with_per_step_hashes(self) -> None:

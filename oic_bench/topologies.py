@@ -61,8 +61,9 @@ BRANCH_LENSES = (
     ),
 )
 
-# Guard vocabulary for the state machine. A declared status decides; an
-# undeclared status falls back to the model's proposed decision.
+# Guard vocabulary for the state machine. A declared status decides; a status
+# outside this vocabulary is unknown and fails safe to ESCALATE. Only a reply
+# that declares no status at all falls back to the model's proposed decision.
 GAP_STATUSES = frozenset(
     {"missing", "stale", "conflicting", "conflict", "gap", "unavailable", "unknown"}
 )
@@ -827,13 +828,19 @@ def run_tree_of_thoughts(
 def _evidence_gap(
     state: dict[str, str] | None, proposed: dict[str, str] | None, escalation: str
 ) -> bool:
-    """The INTAKE guard: a declared gap, or a proposed escalation, stops the graph."""
+    """The INTAKE guard: a declared gap or unknown status stops the graph.
+
+    A status outside the guard vocabulary is treated as unknown rather than as
+    a licence to continue, so the graph fails safe to ESCALATE.
+    """
     if state is not None:
         status = state.get("evidence_status", "")
         if status in GAP_STATUSES:
             return True
         if status in CURRENT_STATUSES:
             return False
+        if status:
+            return True
     if proposed is not None and proposed.get("decision") == escalation:
         return True
     return False

@@ -63,8 +63,23 @@ def validate_policy(policy: dict[str, Any]) -> list[str]:
         for key in ("metric_below", "metric_above"):
             if key in when:
                 cfg = when[key]
-                if not isinstance(cfg, dict) or "kind" not in cfg:
-                    problems.append(f"rule {rule_id}: {key} needs kind and threshold")
+                if not isinstance(cfg, dict) or not str(cfg.get("kind") or "").strip():
+                    problems.append(f"rule {rule_id}: {key} needs a non-empty kind")
+                    continue
+                threshold = cfg.get("threshold")
+                if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
+                    problems.append(
+                        f"rule {rule_id}: {key} needs a numeric threshold"
+                    )
+        for key in ("missing_any", "stale_any", "conflict_any", "stage_in"):
+            if key in when:
+                value = when[key]
+                if not isinstance(value, (list, tuple)) or not value:
+                    problems.append(
+                        f"rule {rule_id}: {key} needs a non-empty list of values"
+                    )
+        if "hypothetical" in when and not isinstance(when["hypothetical"], bool):
+            problems.append(f"rule {rule_id}: hypothetical must be true or false")
     default = str(policy.get("default_decision", ""))
     if actions and default and default not in actions:
         problems.append(f"default_decision {default!r} is not in actions")
@@ -456,7 +471,9 @@ def _condition_matches(when: dict[str, Any], features: dict[str, Any]) -> bool:
             records = features["kinds"].get(kind, [])
             if not records:
                 return False
-            latest = max(records, key=lambda record: str(record.get("acquired_at", "")))
+            latest = latest_record(records, str(features.get("decision_at") or ""))
+            if latest is None:
+                return False
             value = payload_number(latest, field)
             if value is None:
                 return False
@@ -545,13 +562,11 @@ def _validator_features(case: dict[str, Any], policy: dict[str, Any]) -> dict[st
             conflicts.append(str(kind))
 
     stage = case.get("crop_stage")
-    for record in sorted(
-        found.get("crop_stage", []),
-        key=lambda item: str(item.get("acquired_at", "")),
-        reverse=True,
-    ):
-        stage = record.get("payload", {}).get("stage", stage)
-        break
+    latest_stage = latest_record(
+        found.get("crop_stage", []), case.get("decision_at")
+    )
+    if latest_stage is not None:
+        stage = latest_stage.get("payload", {}).get("stage", stage)
 
     hypothetical = bool(case.get("hypothetical")) or bool(
         HYPOTHETICAL_PATTERN.search(str(case.get("question", "")))
@@ -605,11 +620,8 @@ class BlindValidator:
                     if not records:
                         matched = False
                     else:
-                        latest = max(
-                            records,
-                            key=lambda record: str(record.get("acquired_at", "")),
-                        )
-                        value = payload_number(latest, field)
+                        latest = latest_record(records, case.get("decision_at"))
+                        value = payload_number(latest, field) if latest else None
                         if value is None:
                             matched = False
                         elif key == "metric_below" and not value < threshold:

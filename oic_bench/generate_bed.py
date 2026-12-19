@@ -255,11 +255,37 @@ def _reply_problem(result: Any, key: str, expected: type) -> str:
     return ""
 
 
+CASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+
+
+def _case_id_problem(data: dict[str, Any]) -> str | None:
+    cases = data.get("cases")
+    if not isinstance(cases, list):
+        return "the reply's 'cases' must be a list"
+    seen: set[str] = set()
+    for index, case in enumerate(cases):
+        if not isinstance(case, dict):
+            return f"case {index} is not an object"
+        case_id = str(case.get("id") or "").strip()
+        if not CASE_ID_RE.fullmatch(case_id):
+            return (
+                f"case {index} has an unsafe id {case_id!r}; use letters, digits, "
+                "dot, dash or underscore, starting with a letter or digit"
+            )
+        if case_id in seen:
+            return f"duplicate case id {case_id!r}"
+        seen.add(case_id)
+    return None
+
+
 def _validate_candidate(
     data: dict[str, Any], case_count: int | None = None
 ) -> list[str]:
     if not isinstance(data, dict) or "policy" not in data or "cases" not in data:
         return ["the reply is not a JSON object with policy and cases"]
+    id_problem = _case_id_problem(data)
+    if id_problem:
+        return [id_problem]
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "data"
         _write_bed(target, data, replace=False)
@@ -360,7 +386,10 @@ def _write_bed(target: Path, data: dict[str, Any], replace: bool) -> None:
     policy["case_mix"] = case_mix(data["cases"])
     write_json(target / "policy.json", policy)
     for case in data["cases"]:
-        write_json(cases_dir / f"{str(case['id'])}.json", case)
+        case_id = str(case["id"])
+        if not CASE_ID_RE.fullmatch(case_id):
+            raise ValueError(f"unsafe case id: {case_id!r}")
+        write_json(cases_dir / f"{case_id}.json", case)
 
 
 TRAP_CONDITIONS = {

@@ -66,8 +66,21 @@ def _write_env(root: Path, key: str, value: str) -> None:
     os.environ[key] = value
 
 
-def _write_models(root: Path, config: dict[str, Any] | None, keep_stub: bool) -> None:
-    models = []
+def _model_identity(config: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(
+        str(config.get(key) or "")
+        for key in ("name", "backend", "model", "base_url", "project")
+    )
+
+
+def _write_models(
+    root: Path,
+    config: dict[str, Any] | None,
+    keep_stub: bool,
+    preserve_models: bool = False,
+) -> None:
+    """Write the primary model; on a rerun keep the other configured models."""
+    models: list[dict[str, Any]] = []
     if keep_stub:
         models.append(
             {
@@ -77,6 +90,19 @@ def _write_models(root: Path, config: dict[str, Any] | None, keep_stub: bool) ->
                 "label": "stub (deterministic plumbing, not evidence about a model)",
             }
         )
+    if preserve_models and config:
+        path = models_path(root)
+        try:
+            old = json.loads(path.read_text(encoding="utf-8")).get("models", [])
+        except (OSError, ValueError):
+            old = []
+        wanted = _model_identity(config)
+        for item in old:
+            if not isinstance(item, dict) or str(item.get("backend")) == "stub":
+                continue
+            if _model_identity(item) == wanted:
+                continue
+            models.append(dict(item))
     if config:
         models.append(config)
     path = models_path(root)
@@ -157,6 +183,7 @@ def run_setup(
     project: str | None = None,
     credential: str | None = None,
     keep_stub: bool = False,
+    preserve_models: bool = False,
     skip_verify: bool = False,
     yes: bool = False,
 ) -> dict[str, Any]:
@@ -183,7 +210,6 @@ def run_setup(
     verification: str | None = None
 
     if provider == "skip":
-        _write_models(root, None, keep_stub)
         return {"provider": "skip", "config": None, "verification": "skipped"}
 
     if provider == "ollama":
@@ -290,7 +316,7 @@ def run_setup(
         # Do not save a model that cannot answer. The error names the fix.
         raise RuntimeError(verification)
 
-    _write_models(root, config, keep_stub)
+    _write_models(root, config, keep_stub, preserve_models=preserve_models)
     return {
         "provider": provider,
         "config": config,

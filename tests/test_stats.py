@@ -71,5 +71,33 @@ class McNemarTests(unittest.TestCase):
         self.assertGreater(result["p_value"], 0.0)
 
 
+class ProviderErrorPairTests(unittest.TestCase):
+    def test_failed_cases_are_not_counted_as_discordant_wins(self) -> None:
+        a = []
+        b = []
+        for index in range(12):
+            failed = index < 5
+            a.append(
+                {
+                    "case_id": f"c{index}",
+                    "correct": 0 if failed else 1,
+                    "error": "TimeoutError" if failed else "",
+                }
+            )
+            b.append(
+                {
+                    "case_id": f"c{index}",
+                    "correct": 0 if failed else 1,
+                    "error": "",
+                }
+            )
+        result = paired_discordance(a, b)
+        self.assertEqual(result["paired_cases"], 7.0)
+        self.assertEqual(result["excluded_failed_pairs"], 5.0)
+        self.assertEqual(result["discordant_a"], 0.0)
+        self.assertEqual(result["discordant_b"], 0.0)
+        self.assertEqual(result["p_value"], 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()

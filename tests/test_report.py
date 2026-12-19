@@ -2,12 +2,20 @@ from __future__ import annotations
 
 import unittest
 
-from oic_bench.report import _combination_html, _run_table, render_html
+from oic_bench.report import (
+    _combination_html,
+    _context_model_html,
+    _run_table,
+    render_html,
+)
 
 
 def _entry(
     model: str,
     *,
+    phase: str = "full",
+    topology: str = "single_call",
+    context: str = "D_graph",
     correct: float = 1.0,
     decision_rule: float = 1.0,
     rule: float = 1.0,
@@ -25,15 +33,15 @@ def _entry(
     error_rate: float = 0.0,
 ) -> dict:
     return {
-        "phase": "full",
+        "phase": phase,
         "model": model,
         "model_id": model,
         "backend": "openai",
         "group": group,
         "provider": group,
         "design": "fractional 0.15",
-        "context": "D_graph",
-        "topology": "single_call",
+        "context": context,
+        "topology": topology,
         "status": "ok",
         "cell_state": cell_state,
         "n_cases": 12,
@@ -152,6 +160,15 @@ class ReportProviderErrorTests(unittest.TestCase):
         html = _combination_html(_summary([failed]))
         self.assertIn("failed (12 failed)", html)
         self.assertIn("not measured", html)
+
+
+class ReportContextTableTests(unittest.TestCase):
+    def test_the_context_table_uses_ws2_single_call_only(self) -> None:
+        ws2 = _entry("m", phase="ws2", topology="single_call", correct=0.5, decision_rule=0.5)
+        ws3 = _entry("m", phase="ws3", topology="react", correct=1.0, decision_rule=1.0)
+        html = _context_model_html(_summary([ws2, ws3]))
+        self.assertIn("50.0%", html)
+        self.assertNotIn("75.0%", html)
 
 
 class ReportUsefulnessTests(unittest.TestCase):

@@ -17,7 +17,7 @@ from .backends import (
     load_model_configs,
     make_backend,
 )
-from .bed import answer_key, load_cases, load_policy, resolve_gold_key
+from .bed import answer_key, bed_fingerprint, load_cases, load_policy, resolve_gold_key
 from .design import design_summary, resolve_design
 from .groups import group_of, select_models, selection_record
 from .prereg import ensure_default_prereg
@@ -398,6 +398,7 @@ def execute_run(
         "key_status": key_usage["status"],
         "key_path": key_usage["path"],
         "key_note": key_usage["reason"],
+        "bed_hash": bed_fingerprint(cases, policy),
         "actions": list(policy.get("actions", [])),
         "escalation_action": str(policy.get("escalation_action", "escalate")),
         "repeats": repeats,

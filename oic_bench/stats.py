@@ -69,7 +69,15 @@ def paired_discordance(
             return value
         return str(value).strip().lower() in {"1", "true", "yes"}
 
-    for case_id in common:
+    def failed(row: dict[str, object]) -> bool:
+        return bool(str(row.get("error", "")).strip())
+
+    usable = [
+        case_id
+        for case_id in common
+        if not failed(by_case_a[case_id]) and not failed(by_case_b[case_id])
+    ]
+    for case_id in usable:
         a_correct = truthy(by_case_a[case_id].get("correct"))
         b_correct = truthy(by_case_b[case_id].get("correct"))
         if a_correct and not b_correct:
@@ -79,8 +87,9 @@ def paired_discordance(
         elif a_correct and b_correct:
             both_correct += 1
     result = mcnemar_exact(a_wins, b_wins)
-    n = len(common)
+    n = len(usable)
     result["paired_cases"] = float(n)
+    result["excluded_failed_pairs"] = float(len(common) - n)
     difference = ((a_wins - b_wins) / n) if n else 0.0
     variance = (
         (a_wins + b_wins - ((a_wins - b_wins) ** 2) / n) / (n**2) if n else 0.0

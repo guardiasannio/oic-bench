@@ -21,6 +21,7 @@ from .bed import (
     load_policy,
     load_signed_gold,
     resolve_gold_key,
+    signed_gold_problem,
     validate_policy,
 )
 from .topologies import TOPOLOGIES
@@ -178,39 +179,16 @@ def _text(value: Any) -> str:
 
 
 def _gold_problems(
-    workspace: Path, cases: list[dict[str, Any]]
+    workspace: Path, cases: list[dict[str, Any]], policy: dict[str, Any] | None = None
 ) -> tuple[list[str], str]:
     gold = load_signed_gold(workspace / "data")
-    if not isinstance(gold, dict):
-        return ["missing signed gold key: data/gold_key.json"], "missing"
-    status = str(gold.get("status") or "missing").strip().upper() or "missing"
-    if not _is_signed(gold):
-        return [
-            f"gold key is {status or 'missing'}, not signed by a named expert "
-            "(data/gold_key.json)"
-        ], status
-    entries = gold.get("cases")
-    if not isinstance(entries, dict) or not entries:
-        return ["signed gold key has no cases object"], "SIGNED"
-    covered = {str(key) for key in entries}
-    missing = sorted(
-        str(case.get("id")) for case in cases if str(case.get("id")) not in covered
+    status = (
+        str(gold.get("status") or "missing").strip().upper() or "missing"
+        if isinstance(gold, dict)
+        else "missing"
     )
-    if missing:
-        return [f"signed gold key does not cover cases: {', '.join(missing)}"], "SIGNED"
-    bad: list[str] = []
-    for case in cases:
-        case_id = str(case.get("id"))
-        entry = entries.get(case_id)
-        if not isinstance(entry, dict):
-            bad.append(f"{case_id} has no object")
-        elif not str(entry.get("decision") or "").strip():
-            bad.append(f"{case_id} has no decision")
-        elif not str(entry.get("rule") or "").strip():
-            bad.append(f"{case_id} has no rule")
-    if bad:
-        return [f"signed gold key entries are incomplete: {', '.join(bad)}"], "SIGNED"
-    return [], "SIGNED"
+    problem = signed_gold_problem(gold, cases, policy)
+    return ([problem] if problem else []), status
 
 
 def _loss_problems(loss: dict[str, Any] | None) -> list[str]:
@@ -268,10 +246,10 @@ def _protocol_problems(
     declared_n = protocol.get("n_cases", protocol.get("sample_size"))
     power = protocol.get("power_analysis")
     if len(cases) < MAIN_MIN_CASES:
-        if declared_n is None:
+        if status not in PREREGISTERED_STATUSES or declared_n is None:
             problems.append(
                 f"bed has {len(cases)} cases; main needs at least {MAIN_MIN_CASES} "
-                "or a pre-registered N with a power analysis"
+                "or a PRE-REGISTERED N with a power analysis"
             )
         else:
             try:
@@ -402,6 +380,31 @@ def _check(
     }
 
 
+def _case_content_signature(case: dict[str, Any]) -> str:
+    import hashlib
+    import json as _json
+
+    payload = _json.dumps(
+        {
+            "question": case.get("question"),
+            "decision_at": case.get("decision_at"),
+            "hypothetical": case.get("hypothetical"),
+            "adversarial": case.get("adversarial"),
+            "records": [
+                {
+                    "kind": record.get("kind"),
+                    "acquired_at": record.get("acquired_at"),
+                    "payload": record.get("payload"),
+                }
+                for record in case.get("records", [])
+            ],
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def evaluate_design(
     workspace: Path,
     design: str = PILOT,
@@ -427,7 +430,7 @@ def evaluate_design(
     coverage = gold_action_coverage(cases, policy)
     main_coverage = gold_action_coverage(cases, policy, minimum=2)
     protocol = load_protocol(workspace)
-    gold_problem_list, gold_status = _gold_problems(workspace, cases)
+    gold_problem_list, gold_status = _gold_problems(workspace, cases, policy)
     try:
         key_usage = resolve_gold_key(
             cases, policy, workspace / "data", prefer_signed=(profile == MAIN)
@@ -467,6 +470,22 @@ def evaluate_design(
                 "Declared case count",
                 [] if cases else ["bed has no cases"],
                 f"{len(cases)} independent cases; any declared count is allowed in pilot",
+            )
+        )
+        unique_cases = len({_case_content_signature(case) for case in cases})
+        duplicate_cases = len(cases) - unique_cases
+        checks.append(
+            _check(
+                "case_duplication",
+                "Independent case content",
+                []
+                if not duplicate_cases
+                else [
+                    f"{duplicate_cases} case(s) duplicate another case's content; "
+                    "the paired statistics treat them as independent"
+                ],
+                f"{unique_cases} unique case content(s) of {len(cases)}",
+                required=False,
             )
         )
         checks.append(
@@ -552,9 +571,9 @@ def evaluate_design(
         checks.append(
             _check(
                 "case_count",
-                f"At least {MAIN_MIN_CASES} independent cases, or pre-registered N + power",
+                f"At least {MAIN_MIN_CASES} cases, or a PRE-REGISTERED N + power",
                 case_problems,
-                f"{len(cases)} independent cases"
+                f"{len(cases)} declared cases"
                 + (
                     f"; pre-registered N with power analysis"
                     if len(cases) < MAIN_MIN_CASES

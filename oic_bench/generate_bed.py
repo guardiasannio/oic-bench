@@ -301,6 +301,7 @@ def _case_batch_prompt(
     policy: dict[str, Any],
     batch: dict[str, Any],
     existing_ids: list[str],
+    target: int = 1,
 ) -> str:
     traps = "\n".join(
         f"  * {trap}: {TRAP_INSTRUCTIONS[trap]}" for trap in batch["traps"]
@@ -334,8 +335,9 @@ def _case_batch_prompt(
         ordinary_lines = ""
     traps_block = f"- one case for each of these traps:\n{traps}\n" if traps else ""
     coverage_line = (
-        "- Across the whole bed every declared action must be the gold decision at least once;\n"
-        "  the ordinary cases in this batch must trigger non-escalation rules.\n"
+        f"- Across the whole bed every declared action must be the gold decision at least "
+        f"{target} time(s); the ordinary cases in this batch must trigger non-escalation "
+        "rules.\n"
         if ordinary
         else ""
     )
@@ -593,24 +595,34 @@ def _generate_batched(
         cases: list[Any] = []
         batch_errors: list[str] = []
         total = _expected_case_count(policy, case_count)
+        target = 2 if total - len(TRAP_ORDER) >= 2 * max(1, len(policy.get("actions", [])) - 1) else 1
         for batch in case_batches(total):
-            existing = [str(case.get("id")) for case in cases if isinstance(case, dict)]
-            result = backend.complete(
-                _case_batch_prompt(description, policy, batch, existing),
-                temperature=0.0,
-            )
-            data = _extract_json(result.text)
-            batch_cases = data.get("cases") if isinstance(data, dict) else None
-            if not isinstance(batch_cases, list):
-                batch_errors = [f"{batch['label']}: {_reply_problem(result, 'cases', list)}"]
+            # Retry only the failed batch: a late malformed reply must not throw
+            # away the policy and every case already accepted.
+            for _batch_try in range(2):
+                existing = [str(case.get("id")) for case in cases if isinstance(case, dict)]
+                result = backend.complete(
+                    _case_batch_prompt(description, policy, batch, existing, target=target),
+                    temperature=0.0,
+                )
+                data = _extract_json(result.text)
+                batch_cases = data.get("cases") if isinstance(data, dict) else None
+                if not isinstance(batch_cases, list):
+                    batch_errors = [
+                        f"{batch['label']}: {_reply_problem(result, 'cases', list)}"
+                    ]
+                    continue
+                if len(batch_cases) != batch["count"]:
+                    batch_errors = [
+                        f"{batch['label']}: expected {batch['count']} cases, "
+                        f"got {len(batch_cases)}"
+                    ]
+                    continue
+                cases.extend(batch_cases)
+                batch_errors = []
                 break
-            if len(batch_cases) != batch["count"]:
-                batch_errors = [
-                    f"{batch['label']}: expected {batch['count']} cases, "
-                    f"got {len(batch_cases)}"
-                ]
+            if batch_errors:
                 break
-            cases.extend(batch_cases)
         if batch_errors:
             errors = batch_errors
             continue

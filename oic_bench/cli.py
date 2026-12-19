@@ -33,10 +33,34 @@ from .runner import (
     run_ws4,
 )
 from .generate_bed import generate_bed
+from .groups import GROUPS, prompt_groups
 from .scoring import score_all
 from .setup_wizard import run_setup
 from .util import read_json
 from .workspace import bed_build, bed_test, init_workspace
+
+
+def _add_selection_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--group",
+        action="append",
+        dest="groups",
+        choices=list(GROUPS),
+        help="enable a test-model group (repeatable): local, curvebend, watsonx",
+    )
+    parser.add_argument(
+        "--no-group",
+        action="append",
+        dest="disabled_groups",
+        choices=list(GROUPS),
+        help="disable a test-model group (repeatable); a disabled group needs no key",
+    )
+    parser.add_argument(
+        "--fraction",
+        type=float,
+        default=1.0,
+        help="deterministic fraction of the full matrix when --full is set (0 < fraction <= 1)",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -114,6 +138,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--repeats", type=int, default=1, help="temperature-0 repetitions per case")
     run.add_argument("--cap-usd", type=float, default=DEFAULT_CAP_USD, help="hard cost cap per process")
     run.add_argument("--yes", action="store_true", help="accept default pre-registration")
+    _add_selection_args(run)
 
     score = sub.add_parser("score", help="score all runs into summary.csv and summary.json")
     score.add_argument("--key-sensitivity", action="store_true", help="include perturbed-key rescoring")
@@ -133,6 +158,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="run every context x every topology x every model (the full matrix)",
     )
+    _add_selection_args(all_cmd)
 
     return parser
 
@@ -270,6 +296,7 @@ def cmd_models_add(args: argparse.Namespace) -> int:
         config = {
             "name": args.name or f"ollama-{model}",
             "backend": "ollama",
+            "group": "local",
             "model": model,
             "base_url": base_url,
             "label": f"ollama:{model}",
@@ -280,6 +307,7 @@ def cmd_models_add(args: argparse.Namespace) -> int:
         config = {
             "name": args.name or f"watsonx-{model.split('/')[-1]}",
             "backend": "watsonx",
+            "group": "watsonx",
             "model": model,
             "key_env": args.key_env or "WATSONX_APIKEY",
             "project": args.project or "",
@@ -291,6 +319,7 @@ def cmd_models_add(args: argparse.Namespace) -> int:
         config = {
             "name": args.name or f"openai-{model}",
             "backend": "openai_compatible",
+            "group": "curvebend",
             "model": model,
             "base_url": args.openai_compatible,
             "key_env": args.key_env or "OPENAI_API_KEY",
@@ -361,22 +390,69 @@ def cmd_prereg(args: argparse.Namespace) -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     workspace = _workspace(args)
+    groups = getattr(args, "groups", None)
+    disabled_groups = getattr(args, "disabled_groups", None)
+    fraction = getattr(args, "fraction", 1.0)
     if args.phase == "ws1":
         manifests = [run_ws1(workspace)]
     elif args.phase == "ws2":
-        manifests = run_ws2(workspace, args.models, args.repeats, args.cap_usd)
+        manifests = run_ws2(
+            workspace,
+            args.models,
+            args.repeats,
+            args.cap_usd,
+            groups=groups,
+            disabled_groups=disabled_groups,
+        )
     elif args.phase == "full":
         manifests = run_full(
-            workspace, args.models, args.context, args.repeats, args.cap_usd
+            workspace,
+            args.models,
+            args.context,
+            args.repeats,
+            args.cap_usd,
+            groups=groups,
+            disabled_groups=disabled_groups,
+            fraction=fraction,
         )
     elif args.phase == "ws3":
-        manifests = run_ws3(workspace, args.models, args.context, args.repeats, args.cap_usd)
+        manifests = run_ws3(
+            workspace,
+            args.models,
+            args.context,
+            args.repeats,
+            args.cap_usd,
+            groups=groups,
+            disabled_groups=disabled_groups,
+        )
     elif args.phase == "ws4":
-        manifests = run_ws4(workspace, args.models, args.context, args.repeats, args.cap_usd)
+        manifests = run_ws4(
+            workspace,
+            args.models,
+            args.context,
+            args.repeats,
+            args.cap_usd,
+            groups=groups,
+            disabled_groups=disabled_groups,
+        )
     elif args.phase == "ablation":
-        manifests = run_ablation(workspace, args.models, args.repeats, args.cap_usd)
+        manifests = run_ablation(
+            workspace,
+            args.models,
+            args.repeats,
+            args.cap_usd,
+            groups=groups,
+            disabled_groups=disabled_groups,
+        )
     elif args.phase == "placebo":
-        manifests = run_placebo(workspace, args.models, args.repeats, args.cap_usd)
+        manifests = run_placebo(
+            workspace,
+            args.models,
+            args.repeats,
+            args.cap_usd,
+            groups=groups,
+            disabled_groups=disabled_groups,
+        )
     else:
         raise ValueError(f"unknown phase: {args.phase}")
     _print_manifests(manifests)
@@ -410,6 +486,16 @@ def cmd_report(args: argparse.Namespace) -> int:
 
 
 def cmd_all(args: argparse.Namespace) -> int:
+    groups = getattr(args, "groups", None)
+    disabled_groups = getattr(args, "disabled_groups", None)
+    if (
+        groups is None
+        and disabled_groups is None
+        and not getattr(args, "yes", False)
+        and sys.stdin.isatty()
+        and sys.stdout.isatty()
+    ):
+        groups = prompt_groups()
     result = run_all(
         _workspace(args),
         accepted=args.yes,
@@ -417,6 +503,9 @@ def cmd_all(args: argparse.Namespace) -> int:
         cap_usd=args.cap_usd,
         model_names=args.models,
         full=args.full,
+        groups=groups,
+        disabled_groups=disabled_groups,
+        fraction=getattr(args, "fraction", 1.0),
     )
     counts: dict[str, int] = {}
     for manifest in result["manifests"]:
@@ -462,9 +551,18 @@ def interactive(workspace: Path) -> int:
             args.bed_command = "test"
             cmd_bed(args)
         elif choice == "3":
+            groups = prompt_groups() if sys.stdin.isatty() else None
             cmd_all(
                 argparse.Namespace(
-                    workspace=str(workspace), yes=True, repeats=1, cap_usd=DEFAULT_CAP_USD, models=None
+                    workspace=str(workspace),
+                    yes=True,
+                    repeats=1,
+                    cap_usd=DEFAULT_CAP_USD,
+                    models=None,
+                    full=False,
+                    fraction=1.0,
+                    groups=groups,
+                    disabled_groups=None,
                 )
             )
         elif choice == "4":

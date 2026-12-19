@@ -94,7 +94,17 @@ oic-bench models add --local ollama:llama3.1
 oic-bench models add --watsonx --key-env WATSONX_APIKEY --project <project-id>
 oic-bench models add --openai-compatible https://example.invalid/v1 --key-env OPENAI_API_KEY
 oic-bench all --yes --full           # every context x topology x model
+oic-bench all --group local --group curvebend --no-group watsonx --full
+oic-bench all --group local --full --fraction 0.25   # labelled fractional, never "full"
 ```
+
+There are three selectable test-model groups, each independently on or off: `local` (Ollama),
+`curvebend` (CurveBend / OpenAI-compatible) and `watsonx` (watsonx.ai). CurveBend stays the
+primary generation path; the other groups feed the WS3/WS4 comparisons. A disabled group needs no
+key, endpoint or model list, and an enabled group with a missing credential is skipped with a
+reason in `results/selection.json` and the report, never invented as a run. With no `--group` flag,
+every group present in `models.json` is enabled, which keeps existing workspaces working. On a TTY,
+`oic-bench all` (and `python3 run.py`) asks one yes/no question per group.
 
 The harness reads credentials only from environment variables or a gitignored `.env`. The cost cap
 is hard and per process:
@@ -136,9 +146,13 @@ small local model may need several attempts; use a strong model for a first draf
   and capped runs are kept.
 - **Statistics** — exact two-tailed McNemar on correct-only discordant pairs; key-sensitivity
   rescoring under perturbed gold keys, with a statement about whether the ranking survives.
-- **Report** — one offline HTML file: executive brief, Workstreams WS1–WS4, ingestion effort,
-  interactive explorer, where the advantage lives, full model × topology table with coverage,
-  cost/latency/steps, and the mandatory caveats.
+- **Report** — one offline HTML file: executive brief, Workstreams WS1–WS4, the enabled/disabled
+  test-model groups with the reason for every skipped model, ingestion effort, interactive
+  explorer, where the advantage lives, context × model views per provider group, a combination
+  leaderboard over context × topology × model (not only marginal winners), the full model ×
+  topology table with coverage, cost per correct answer with the provider group explicit
+  (local $0 at list price vs hosted list price), tokens, steps, latency p50/p95, and the mandatory
+  caveats. A fractional design is labelled fractional everywhere; it is never called full.
 
 ## Philosophy
 

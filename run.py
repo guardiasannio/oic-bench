@@ -44,6 +44,7 @@ from oic_bench.backends import (
 )
 from oic_bench.bed import answer_key, load_cases, load_policy
 from oic_bench.generate_bed import generate_bed
+from oic_bench.groups import GROUPS, prompt_groups
 from oic_bench.runner import run_all
 from oic_bench.setup_wizard import (
     CURVEBEND_DEFAULT_MODEL,
@@ -171,6 +172,7 @@ def _watsonx_entries(
         {
             "name": f"watsonx-{model}",
             "backend": "watsonx",
+            "group": "watsonx",
             "model": model,
             "project": project,
             "url": url,
@@ -225,6 +227,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--watsonx-project")
     parser.add_argument("--watsonx-key-env")
     parser.add_argument("--watsonx-url")
+    parser.add_argument(
+        "--group",
+        action="append",
+        dest="groups",
+        choices=list(GROUPS),
+        help="enable a test-model group (repeatable): local, curvebend, watsonx",
+    )
+    parser.add_argument(
+        "--no-group",
+        action="append",
+        dest="disabled_groups",
+        choices=list(GROUPS),
+        help="disable a test-model group (repeatable); a disabled group needs no key",
+    )
+    parser.add_argument(
+        "--fraction",
+        type=float,
+        default=1.0,
+        help="with --full, run this deterministic fraction of the matrix (default 1.0)",
+    )
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="run every context x topology x selected model instead of ws2 -> ws4",
+    )
     args = parser.parse_args(argv)
 
     root = Path(args.workspace).expanduser().resolve()
@@ -437,6 +464,12 @@ def main(argv: list[str] | None = None) -> int:
             save_model_configs(root, configs)
             print(f"     watsonx models added for WS4: {', '.join(test_models)}")
 
+    groups = args.groups
+    disabled_groups = args.disabled_groups
+    if interactive and groups is None and disabled_groups is None:
+        print("\nTest-model groups (each can be on or off; disabled needs no key):")
+        groups = prompt_groups()
+
     cases = list((root / "data" / "cases").glob("*.json"))
     if not (root / "data" / "policy.json").is_file() or not cases:
         print("Building the bed from the description ...")
@@ -487,6 +520,10 @@ def main(argv: list[str] | None = None) -> int:
             cap_usd=args.cap_usd,
             model_names=[primary_name] if primary_name else None,
             test_model_names=None,
+            full=args.full,
+            fraction=args.fraction,
+            groups=groups,
+            disabled_groups=disabled_groups,
         )
     except Exception as exc:  # noqa: BLE001
         print(f"run failed: {type(exc).__name__}: {exc}", file=sys.stderr)

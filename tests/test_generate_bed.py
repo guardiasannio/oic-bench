@@ -637,6 +637,26 @@ class GenerateBedActionCountTests(unittest.TestCase):
             "the generator must not spend case batches on a policy with the wrong action count",
         )
 
+    def test_a_large_bed_is_written_in_batches(self) -> None:
+        backend = _ActionCountBackend(
+            ["postpone", "inspect", "escalate"], case_count=25
+        )
+        config_patch, backend_patch = _patches(backend)
+        with tempfile.TemporaryDirectory() as tmp, config_patch, backend_patch:
+            workspace = Path(tmp)
+            result = generate_bed_module.generate_bed(
+                workspace,
+                "a pipeline decision",
+                model_name="fake-chat",
+                attempts=2,
+                case_count=25,
+            )
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["cases"], 25)
+            self.assertGreater(
+                len([call for call in backend.calls if "This is batch" in call]), 1
+            )
+
     def test_an_action_count_outside_two_to_five_is_refused_before_calling_a_model(
         self,
     ) -> None:

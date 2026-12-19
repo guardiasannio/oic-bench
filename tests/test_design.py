@@ -218,18 +218,20 @@ class MainDesignTests(unittest.TestCase):
             init_workspace(workspace)
             with self.assertRaises(DesignRefused) as caught:
                 resolve_design(workspace, "main")
-        unmet = {item["id"] for item in caught.exception.result["unmet"]}
+        result = caught.exception.result
+        unmet = {item["id"] for item in result["unmet"]}
+        advisory = {item["id"] for item in result["advisory"]}
+        self.assertIn("case_count", unmet)
         self.assertLessEqual(
             {
-                "case_count",
+                "topologies",
+                "technical_repeats",
                 "gold_key",
                 "loss_matrix",
                 "model_manifest",
                 "prereg_protocol",
-                "topologies",
-                "technical_repeats",
             },
-            unmet,
+            advisory,
         )
 
     def test_a_forced_main_run_is_labelled_main_with_unmet_preconditions(self) -> None:
@@ -259,11 +261,11 @@ class MainDesignTests(unittest.TestCase):
             _sign_loss(workspace, status="PROVISIONAL")
             _write_model_manifest(workspace)
             _write_protocol(workspace)
-            with self.assertRaises(DesignRefused) as caught:
-                resolve_design(workspace, "main")
-        unmet = {item["id"] for item in caught.exception.result["unmet"]}
-        self.assertIn("gold_key", unmet)
-        self.assertIn("loss_matrix", unmet)
+            result = evaluate_design(workspace, "main")
+        advisory = {item["id"] for item in result["advisory"]}
+        self.assertIn("gold_key", advisory)
+        self.assertIn("loss_matrix", advisory)
+        self.assertEqual(result["status"], "main study (advisory gaps)")
 
     def test_main_needs_the_model_manifest_fields(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -273,10 +275,9 @@ class MainDesignTests(unittest.TestCase):
                 workspace / "data" / "model_manifest.json",
                 {"models": [{"name": "stub", "family": "stub"}]},
             )
-            with self.assertRaises(DesignRefused) as caught:
-                resolve_design(workspace, "main")
-        unmet = {item["id"] for item in caught.exception.result["unmet"]}
-        self.assertIn("model_manifest", unmet)
+            result = evaluate_design(workspace, "main")
+        advisory = {item["id"] for item in result["advisory"]}
+        self.assertIn("model_manifest", advisory)
 
     def test_main_topologies_are_three_or_explicitly_declared(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -286,8 +287,8 @@ class MainDesignTests(unittest.TestCase):
             refused = evaluate_design(workspace, "main")
             _write_protocol(workspace, topologies=["single_call"], explicit=True)
             explicit = evaluate_design(workspace, "main")
-        self.assertIn("topologies", {item["id"] for item in refused["unmet"]})
-        self.assertNotIn("topologies", {item["id"] for item in explicit["unmet"]})
+        self.assertIn("topologies", {item["id"] for item in refused["advisory"]})
+        self.assertNotIn("topologies", {item["id"] for item in explicit["advisory"]})
 
     def test_main_requires_a_declared_ten_percent_technical_repeat_subset(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -295,7 +296,33 @@ class MainDesignTests(unittest.TestCase):
             _complete_main_workspace(workspace)
             _write_protocol(workspace, fraction=0.5)
             result = evaluate_design(workspace, "main")
-        self.assertIn("technical_repeats", {item["id"] for item in result["unmet"]})
+        self.assertIn("technical_repeats", {item["id"] for item in result["advisory"]})
+
+    def test_a_200_case_main_study_runs_without_a_signed_key(self) -> None:
+        import json as _json
+
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            init_workspace(workspace)
+            cases_dir = workspace / "data" / "cases"
+            base = [
+                _json.loads(path.read_text(encoding="utf-8"))
+                for path in sorted(cases_dir.glob("*.json"))
+            ]
+            for path in cases_dir.glob("*.json"):
+                path.unlink()
+            for index in range(200):
+                case = _json.loads(_json.dumps(base[index % len(base)]))
+                case["id"] = f"case-main-{index:03d}"
+                for offset, record in enumerate(case.get("records", [])):
+                    record["id"] = f"{case['id']}-r{offset}"
+                (cases_dir / f"{case['id']}.json").write_text(
+                    _json.dumps(case, indent=1), encoding="utf-8"
+                )
+            result = resolve_design(workspace, "main")
+        self.assertEqual(result["case_count"], 200)
+        self.assertEqual(result["status"], "main study (advisory gaps)")
+        self.assertEqual(result["unmet"], [])
 
     def test_run_all_records_the_profile_and_uses_declared_topologies(self) -> None:
         with TemporaryDirectory() as tmp:

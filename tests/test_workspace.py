@@ -149,7 +149,7 @@ class ReportTests(unittest.TestCase):
         }
         html = render_html(summary)
         self.assertNotIn("No WS3 runs were found", html)
-        self.assertIn("Topology is a second, smaller lever", html)
+        self.assertIn("Does the reasoning method matter?", html)
         cost_section = html.split("Cost and latency", 1)[1].split("Paired comparison", 1)[0]
         self.assertIn("react", cost_section)
         self.assertIn("D_graph", cost_section)

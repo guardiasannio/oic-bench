@@ -151,6 +151,11 @@ a { color: var(--accent); }
 </section>
 
 <section>
+  <h2>Decision summary — if you read only this</h2>
+  $decision
+</section>
+
+<section>
   <h2>Executive brief</h2>
   <div class="card brief">
     <ol>$findings</ol>
@@ -588,6 +593,205 @@ def _topology_table(summary: dict[str, Any]) -> str:
     )
 
 
+def _decision_summary(summary: dict[str, Any]) -> str:
+    runs = summary.get("runs", [])
+    ws2 = [
+        entry
+        for entry in runs
+        if entry.get("phase") == "ws2"
+        and entry.get("topology") == "single_call"
+        and int(entry.get("measured_cases") or 0) > 0
+    ]
+    full = [
+        entry
+        for entry in runs
+        if entry.get("phase") in {"full", "ws3", "ws4"}
+        and entry.get("model")
+        and entry.get("context")
+        and entry.get("topology")
+        and int(entry.get("measured_cases") or 0) > 0
+    ]
+    if not ws2 or not full:
+        return "<p>not measured</p>"
+
+    def mean_by(entries: list[dict[str, Any]], key: str) -> dict[str, float]:
+        grouped: dict[str, list[float]] = {}
+        for entry in entries:
+            grouped.setdefault(str(entry.get(key)), []).append(
+                float(entry.get("correct_rate") or 0.0)
+            )
+        return {name: sum(values) / len(values) for name, values in grouped.items()}
+
+    context_scores = mean_by(ws2, "context")
+    model_scores = mean_by(ws2, "model")
+    topology_scores = mean_by(full, "topology")
+    best_context = max(context_scores, key=lambda name: context_scores[name])
+    worst_context = min(context_scores, key=lambda name: context_scores[name])
+    best_topology = max(topology_scores, key=lambda name: topology_scores[name])
+    worst_topology = min(topology_scores, key=lambda name: topology_scores[name])
+    perfect = [entry for entry in full if float(entry.get("correct_rate") or 0.0) == 1.0]
+    value = min(
+        perfect,
+        key=lambda entry: (
+            float(entry.get("cost_per_correct_usd") or 0.0),
+            float(entry.get("latency_p95_ms") or 0.0),
+        ),
+        default=None,
+    )
+    fastest = min(
+        perfect,
+        key=lambda entry: float(entry.get("latency_p95_ms") or 0.0),
+        default=None,
+    )
+    hosted = [entry for entry in perfect if str(entry.get("group")) != "local"]
+    best_hosted = min(
+        hosted,
+        key=lambda entry: (
+            float(entry.get("cost_per_correct_usd") or 0.0),
+            float(entry.get("latency_p95_ms") or 0.0),
+        ),
+        default=None,
+    )
+    saturated_models = 0
+    for model in {str(entry.get("model")) for entry in ws2}:
+        rows = [entry for entry in ws2 if str(entry.get("model")) == model]
+        contexts = {str(entry.get("context")) for entry in rows}
+        if contexts >= {"A_raw", "B_curated", "C_wiki", "D_graph"} and all(
+            float(entry.get("correct_rate") or 0.0) == 1.0 for entry in rows
+        ):
+            saturated_models += 1
+    top_models = sorted(model_scores.items(), key=lambda item: (-item[1], item[0]))
+    tie = [name for name, value in top_models if abs(value - top_models[0][1]) < 1e-9]
+    single = topology_scores.get("single_call")
+
+    def combo(entry: dict[str, Any] | None) -> str:
+        if entry is None:
+            return "not measured"
+        return (
+            f"{html.escape(_combo_label(entry))} — {_count_rate(entry)} correct, "
+            f"{_money(entry.get('cost_per_correct_usd'))} per correct answer, "
+            f"p95 {float(entry.get('latency_p95_ms') or 0.0):.0f} ms"
+        )
+
+    return (
+        '<div class="grid cols-2">'
+        '<div class="card"><h3>Best context</h3>'
+        f"<p><strong>{html.escape(best_context)}</strong> — mean "
+        f"{context_scores[best_context] * 100:.1f}% across {len(ws2)} WS2 cells; "
+        f"the weakest is {html.escape(worst_context)} at "
+        f"{context_scores[worst_context] * 100:.1f}%. {saturated_models} of "
+        f"{len({str(entry.get('model')) for entry in ws2})} models are at 12/12 in every "
+        "context, so the bed is at ceiling for them.</p></div>"
+        '<div class="card"><h3>Best model</h3>'
+        f"<p><strong>No single best.</strong> {len(tie)} models tie at "
+        f"{top_models[0][1] * 100:.1f}% in WS2. Best value: <strong>"
+        f"{html.escape(str(value.get('model')) if value else 'not measured')}</strong> "
+        f"({_money(value.get('cost_per_correct_usd')) if value else 'not measured'} per "
+        "correct). Best hosted: "
+        f"<strong>{html.escape(str(best_hosted.get('model')) if best_hosted else 'not measured')}</strong>"
+        f" ({_money(best_hosted.get('cost_per_correct_usd')) if best_hosted else 'not measured'}). "
+        "Scale does not win in this bed.</p></div>"
+        '<div class="card"><h3>Best reasoning / topology</h3>'
+        f"<p><strong>{html.escape(best_topology)}</strong> has the highest mean "
+        f"({topology_scores[best_topology] * 100:.1f}%) but only a handful of cells; "
+        f"{html.escape(worst_topology)} is the weakest "
+        f"({topology_scores[worst_topology] * 100:.1f}%). single_call is "
+        f"{(single or 0) * 100:.1f}% and is the safe default. No topology wins for every "
+        "model.</p></div>"
+        '<div class="card"><h3>Best combination</h3>'
+        f"<p><strong>By value and speed:</strong> {combo(value)}.</p>"
+        f"<p><strong>Fastest 12/12:</strong> {combo(fastest)}.</p>"
+        f"<p><strong>Best hosted:</strong> {combo(best_hosted)}.</p></div>"
+        "</div>"
+        '<p class="small muted">Best depends on the objective. Accuracy: the 12/12 '
+        "combinations above. Cost: local $0 marginal, hosted list price. Speed: p95 "
+        "client wall-clock, not a load test. The full tables follow.</p>"
+    )
+
+
+def _workstream_html(summary: dict[str, Any]) -> str:
+    ws1 = summary.get("ws1") or {}
+    ws2 = [
+        entry
+        for entry in summary.get("runs", [])
+        if entry.get("phase") == "ws2"
+        and entry.get("topology") == "single_call"
+        and int(entry.get("measured_cases") or 0) > 0
+    ]
+    full = _combo_entries(summary)
+    contexts: dict[str, list[float]] = {}
+    for entry in ws2:
+        contexts.setdefault(str(entry.get("context")), []).append(
+            float(entry.get("correct_rate") or 0.0)
+        )
+    topologies: dict[str, list[float]] = {}
+    for entry in full:
+        topologies.setdefault(str(entry.get("topology")), []).append(
+            float(entry.get("correct_rate") or 0.0)
+        )
+    best_context = max(contexts, key=lambda name: sum(contexts[name]) / len(contexts[name])) if contexts else "not measured"
+    worst_context = min(contexts, key=lambda name: sum(contexts[name]) / len(contexts[name])) if contexts else "not measured"
+    best_topology = max(topologies, key=lambda name: sum(topologies[name]) / len(topologies[name])) if topologies else "not measured"
+    worst_topology = min(topologies, key=lambda name: sum(topologies[name]) / len(topologies[name])) if topologies else "not measured"
+    models = sorted({str(entry.get("model")) for entry in full})
+    perfect = [entry for entry in full if float(entry.get("correct_rate") or 0.0) == 1.0]
+    value = min(
+        perfect,
+        key=lambda entry: (
+            float(entry.get("cost_per_correct_usd") or 0.0),
+            float(entry.get("latency_p95_ms") or 0.0),
+        ),
+        default=None,
+    )
+    hosted = [entry for entry in perfect if str(entry.get("group")) != "local"]
+    best_hosted = min(
+        hosted,
+        key=lambda entry: float(entry.get("cost_per_correct_usd") or 0.0),
+        default=None,
+    )
+    ws1_detail = (
+        f"{ws1.get('case_count', 0)} cases · checks {ws1.get('checks_passed', 0)}/"
+        f"{ws1.get('checks_total', 0)} · blind agreement "
+        f"{float(ws1.get('agreement_rate') or 0.0) * 100:.0f}%"
+        if ws1 else "not run"
+    )
+    ws2_detail = (
+        f"{len(ws2)} cells, {len({str(entry.get('model')) for entry in ws2})} models · "
+        f"{best_context} {sum(contexts[best_context]) / len(contexts[best_context]) * 100:.1f}%, "
+        f"weakest {worst_context} {sum(contexts[worst_context]) / len(contexts[worst_context]) * 100:.1f}%"
+        if ws2 else "not run"
+    )
+    ws3_detail = (
+        f"{len(full)} measured cells · {best_topology} "
+        f"{sum(topologies[best_topology]) / len(topologies[best_topology]) * 100:.1f}%, "
+        f"weakest {worst_topology} "
+        f"{sum(topologies[worst_topology]) / len(topologies[worst_topology]) * 100:.1f}%"
+        if full else "not run"
+    )
+    ws4_detail = (
+        f"{len(models)} models, covered by the full matrix · best value "
+        f"{value.get('model') if value else 'not measured'} "
+        f"({_money(value.get('cost_per_correct_usd')) if value else 'not measured'}), "
+        f"best hosted {best_hosted.get('model') if best_hosted else 'not measured'}"
+        if models else "not run"
+    )
+    rows = [
+        ("WS1", "Is the bed frozen and valid?", ws1_detail, "Gold is PROVISIONAL."),
+        ("WS2", "Does the context representation change the decision?", ws2_detail, "3 models are at ceiling; the rest carry the spread."),
+        ("WS3", "Does the reasoning topology change the decision?", ws3_detail, "A handful of cells per topology: a signal, not a ranking."),
+        ("WS4", "Which model is worth its cost?", ws4_detail, "Local $0 is marginal compute, not a full TCO."),
+    ]
+    body = "".join(
+        f"<tr><td><strong>{name}</strong></td><td>{question}</td>"
+        f"<td>{html.escape(detail)}</td><td>{html.escape(limit)}</td></tr>"
+        for name, question, detail, limit in rows
+    )
+    return (
+        "<table><thead><tr><th>Workstream</th><th>Question</th><th>Result</th>"
+        "<th>Limit</th></tr></thead><tbody>" + body + "</tbody></table>"
+    )
+
+
 def write_story(root: Path, summary: dict[str, Any], description: str | None = None) -> Path:
     root = root.resolve()
     data_dir = root / "data"
@@ -625,6 +829,7 @@ def write_story(root: Path, summary: dict[str, Any], description: str | None = N
         f"<tr><td>WS4</td><td>Every configured model on the best context</td><td>{counts.get('ws4', 0)}</td><td>{'measured' if counts.get('ws4') else 'not run'}</td></tr>"
         "</tbody></table>"
     )
+    ws_html = _workstream_html(summary)
     cost_entries = [entry for entry in summary.get("runs", []) if entry.get("phase") in {"ws2", "ws3", "ws4", "full"}]
     explorer = json.dumps(_explorer_data(summary), ensure_ascii=True).replace("</", "<\\/")
     domain = str(policy.get("domain", "decision")).replace("_", " ").title()
@@ -658,6 +863,7 @@ def write_story(root: Path, summary: dict[str, Any], description: str | None = N
         generated=utc_now_iso(),
         findings=finding_html,
         recommendation=html.escape(recommendation),
+        decision=_decision_summary(summary),
         best_value=_best_value_html(summary),
         combinations=_combination_table(summary),
         model_context=_model_context_table(summary),

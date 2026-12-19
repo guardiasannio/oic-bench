@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
-from oic_bench.bed import gold_action_coverage
+from oic_bench.bed import gold_action_coverage, load_policy, validate_policy
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def _policy() -> dict:
@@ -176,6 +179,35 @@ class GoldCoverageTests(unittest.TestCase):
         self.assertTrue(
             any("unsupported action" in problem for problem in coverage["problems"])
         )
+
+
+class PolicyActionRangeTests(unittest.TestCase):
+    def test_two_to_five_actions_are_accepted(self) -> None:
+        for count in (2, 3, 4, 5):
+            with self.subTest(count=count):
+                actions = [f"action-{index}" for index in range(count)]
+                self.assertEqual(validate_policy({"actions": actions}), [])
+
+    def test_one_and_six_actions_are_rejected(self) -> None:
+        for count in (1, 6):
+            with self.subTest(count=count):
+                actions = [f"action-{index}" for index in range(count)]
+                problems = validate_policy({"actions": actions})
+                self.assertTrue(
+                    any("supports 2 to 5" in problem for problem in problems),
+                    problems,
+                )
+
+    def test_an_escalation_action_outside_the_declared_actions_is_rejected(self) -> None:
+        problems = validate_policy(
+            {"actions": ["repair", "escalate"], "escalation_action": "retire"}
+        )
+        self.assertTrue(any("escalation_action" in problem for problem in problems))
+
+    def test_a_policy_without_escalation_action_still_validates(self) -> None:
+        policy = load_policy(ROOT / "data")
+        self.assertNotIn("escalation_action", policy)
+        self.assertEqual(validate_policy(policy), [])
 
 
 if __name__ == "__main__":

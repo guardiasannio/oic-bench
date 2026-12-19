@@ -17,6 +17,11 @@ ADVERSARIAL_TYPES = {
     "conflicting_sources",
     "hypothetical_question",
 }
+# The harness, the coverage minimum and the baselines are generic over the
+# action vocabulary; two actions is the smallest decision the key can
+# distinguish, five is the largest bed that still fits the generator's batches.
+MIN_ACTIONS = 2
+MAX_ACTIONS = 5
 ALLOWED_ACTIONS = {"no_intervention", "intervene", "escalate"}
 SUPPORTED_WHEN = {
     "hypothetical",
@@ -32,9 +37,15 @@ SUPPORTED_WHEN = {
 def validate_policy(policy: dict[str, Any]) -> list[str]:
     """Structural checks, including the condition vocabulary the engine runs."""
     problems: list[str] = []
-    actions = {str(item) for item in policy.get("actions", [])}
+    declared = [str(item) for item in policy.get("actions", [])]
+    actions = set(declared)
     if not actions:
         problems.append("policy has no actions")
+    elif not MIN_ACTIONS <= len(actions) <= MAX_ACTIONS:
+        problems.append(
+            f"policy declares {len(actions)} actions; the harness supports "
+            f"{MIN_ACTIONS} to {MAX_ACTIONS}"
+        )
     for rule in policy.get("rules", []):
         rule_id = str(rule.get("id", "?"))
         decision = str(rule.get("decision", ""))
@@ -55,7 +66,12 @@ def validate_policy(policy: dict[str, Any]) -> list[str]:
     default = str(policy.get("default_decision", ""))
     if actions and default and default not in actions:
         problems.append(f"default_decision {default!r} is not in actions")
+    escalation = str(policy.get("escalation_action", ""))
+    if actions and escalation and escalation not in actions:
+        problems.append(f"escalation_action {escalation!r} is not in actions")
     return problems
+
+
 HYPOTHETICAL_PATTERN = re.compile(
     r"\b(hypothetical|hypothetically|what if|what would happen|suppose|counterfactual)\b",
     re.IGNORECASE,

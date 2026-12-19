@@ -128,6 +128,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bed_generate.add_argument("--description", help="use case; defaults to USE_CASE.md")
     bed_generate.add_argument("--model", help="registered model name to use")
+    bed_generate.add_argument(
+        "--actions",
+        type=int,
+        choices=[2, 3, 4, 5],
+        help="declared action count (default: the use case decides; three is the usual)",
+    )
     bed_generate.add_argument("--attempts", type=int, default=3)
     bed_generate.add_argument("--cap-usd", type=float, default=DEFAULT_CAP_USD)
     bed_generate.add_argument("--replace", action="store_true", help="replace existing case files")
@@ -390,6 +396,7 @@ def cmd_bed(args: argparse.Namespace) -> int:
             attempts=args.attempts,
             cap_usd=args.cap_usd,
             replace=args.replace,
+            action_count=args.actions,
         )
         if not generated.get("ok"):
             print("bed generation failed:", file=sys.stderr)

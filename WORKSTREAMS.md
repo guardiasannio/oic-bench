@@ -17,10 +17,10 @@ oic-bench run ws1            # both, plus results/ws1-bed-*/manifest.json
 Outputs: `data/derived/answer_key.json`, `data/derived/graph.txt`, `data/derived/wiki.md`,
 `data/derived/rules.md`, `results/ws1-bed-*/manifest.json`, `results/ws1-bed-*/bed.csv`.
 
-Acceptance: at least 5 cases; the four adversarial types present; every `required_kind`
-declared; every declared action is a gold decision (twice when the non-trap cases can supply
-it); the two key engines agree on every case; `bed test` all checks pass; the key is
-`PROVISIONAL`.
+Acceptance: at least 5 cases; the four adversarial types present; a policy that declares two to
+five actions; every `required_kind` declared; every declared action is a gold decision (twice when
+the non-trap cases can supply it); the two key engines agree on every case; `bed test` all checks
+pass; the key is `PROVISIONAL`.
 
 ## WS2 — Context comparison
 

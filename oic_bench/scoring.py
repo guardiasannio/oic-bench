@@ -151,6 +151,8 @@ def _run_entry(manifest: dict[str, Any], rows: list[dict[str, Any]], total_cases
         "started_at": manifest.get("started_at"),
         "finished_at": manifest.get("finished_at"),
         "repeats": manifest.get("repeats"),
+        "technical_repeat_fraction": manifest.get("technical_repeat_fraction", 0.0),
+        "technical_repeat_cases": list(manifest.get("technical_repeat_cases") or []),
         "identical_repeats": manifest.get("identical_repeats", "not measured"),
         "escalations": sum(1 for decision in decisions if decision == manifest.get("escalation_action", "escalate")),
         "steps_mean": (

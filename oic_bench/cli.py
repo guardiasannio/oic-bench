@@ -19,6 +19,7 @@ from .backends import (
     save_model_configs,
 )
 from .bed import BedError, load_policy
+from .design import describe, prompt_design, record_design, resolve_design
 from .prereg import write_prereg
 from .report import write_report
 from .runner import (
@@ -60,6 +61,16 @@ def _add_selection_args(parser: argparse.ArgumentParser) -> None:
         type=float,
         default=1.0,
         help="deterministic fraction of the full matrix when --full is set (0 < fraction <= 1)",
+    )
+    parser.add_argument(
+        "--design",
+        choices=["pilot", "main"],
+        help="design profile: pilot/exploratory (default) or main/confirmatory",
+    )
+    parser.add_argument(
+        "--force-main",
+        action="store_true",
+        help="run main with unmet preconditions and label it exactly so",
     )
 
 
@@ -393,6 +404,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     groups = getattr(args, "groups", None)
     disabled_groups = getattr(args, "disabled_groups", None)
     fraction = getattr(args, "fraction", 1.0)
+    design_info = resolve_design(
+        workspace,
+        getattr(args, "design", None) or "pilot",
+        force=bool(getattr(args, "force_main", False)),
+        repeats=args.repeats,
+    )
+    print(describe(design_info))
     if args.phase == "ws1":
         manifests = [run_ws1(workspace)]
     elif args.phase == "ws2":
@@ -403,6 +421,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             args.cap_usd,
             groups=groups,
             disabled_groups=disabled_groups,
+            technical_fraction=design_info["repeat_fraction"],
         )
     elif args.phase == "full":
         manifests = run_full(
@@ -414,6 +433,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             groups=groups,
             disabled_groups=disabled_groups,
             fraction=fraction,
+            topologies=design_info["topologies"],
+            technical_fraction=design_info["repeat_fraction"],
         )
     elif args.phase == "ws3":
         manifests = run_ws3(
@@ -424,6 +445,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             args.cap_usd,
             groups=groups,
             disabled_groups=disabled_groups,
+            topologies=design_info["topologies"],
+            technical_fraction=design_info["repeat_fraction"],
         )
     elif args.phase == "ws4":
         manifests = run_ws4(
@@ -434,6 +457,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             args.cap_usd,
             groups=groups,
             disabled_groups=disabled_groups,
+            technical_fraction=design_info["repeat_fraction"],
         )
     elif args.phase == "ablation":
         manifests = run_ablation(
@@ -443,6 +467,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             args.cap_usd,
             groups=groups,
             disabled_groups=disabled_groups,
+            technical_fraction=design_info["repeat_fraction"],
         )
     elif args.phase == "placebo":
         manifests = run_placebo(
@@ -452,10 +477,12 @@ def cmd_run(args: argparse.Namespace) -> int:
             args.cap_usd,
             groups=groups,
             disabled_groups=disabled_groups,
+            technical_fraction=design_info["repeat_fraction"],
         )
     else:
         raise ValueError(f"unknown phase: {args.phase}")
     _print_manifests(manifests)
+    record_design(workspace, design_info)
     return 0
 
 
@@ -488,6 +515,11 @@ def cmd_report(args: argparse.Namespace) -> int:
 def cmd_all(args: argparse.Namespace) -> int:
     groups = getattr(args, "groups", None)
     disabled_groups = getattr(args, "disabled_groups", None)
+    design = getattr(args, "design", None)
+    if design is None and not getattr(args, "yes", False):
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            design = prompt_design()
+    design = design or "pilot"
     if (
         groups is None
         and disabled_groups is None
@@ -506,11 +538,14 @@ def cmd_all(args: argparse.Namespace) -> int:
         groups=groups,
         disabled_groups=disabled_groups,
         fraction=getattr(args, "fraction", 1.0),
+        design=design,
+        force_main=bool(getattr(args, "force_main", False)),
     )
     counts: dict[str, int] = {}
     for manifest in result["manifests"]:
         phase = str(manifest.get("phase"))
         counts[phase] = counts.get(phase, 0) + 1
+    print(f"design: {result.get('design', {}).get('status', 'not recorded')}")
     print("workstreams:")
     print(f"  WS1 bed      {counts.get('ws1', 0)} run(s)")
     print(f"  WS2 contexts {counts.get('ws2', 0)} run(s)")
@@ -552,6 +587,7 @@ def interactive(workspace: Path) -> int:
             cmd_bed(args)
         elif choice == "3":
             groups = prompt_groups() if sys.stdin.isatty() else None
+            design = prompt_design() if sys.stdin.isatty() else "pilot"
             cmd_all(
                 argparse.Namespace(
                     workspace=str(workspace),
@@ -563,6 +599,8 @@ def interactive(workspace: Path) -> int:
                     fraction=1.0,
                     groups=groups,
                     disabled_groups=None,
+                    design=design,
+                    force_main=False,
                 )
             )
         elif choice == "4":

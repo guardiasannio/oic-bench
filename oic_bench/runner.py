@@ -16,6 +16,7 @@ from .backends import (
     make_backend,
 )
 from .bed import answer_key, load_cases, load_policy
+from .design import design_summary, resolve_design
 from .groups import group_of, select_models, selection_record
 from .prereg import ensure_default_prereg
 from .representations import REPRESENTATIONS, build_representation
@@ -104,6 +105,18 @@ CSV_FIELDS = [
 ]
 
 
+def technical_case_indexes(count: int, fraction: float) -> list[int]:
+    """The deterministic ~``fraction`` subset that gets a technical repeat.
+
+    The subset is spread across the bed instead of taking the first cases, so a
+    time-ordered bed does not put every repeat on its oldest records.
+    """
+    if count <= 0 or float(fraction or 0.0) <= 0.0:
+        return []
+    wanted = min(count, max(1, math.ceil(count * min(float(fraction), 1.0))))
+    return sorted({min(count - 1, int(index * count / wanted)) for index in range(wanted)})
+
+
 def execute_run(
     workspace: Path,
     phase: str,
@@ -119,6 +132,7 @@ def execute_run(
     placebo: bool = False,
     notes: list[str] | None = None,
     design: str | None = None,
+    technical_fraction: float = 0.0,
 ) -> dict[str, Any]:
     workspace = workspace.resolve()
     data_dir = workspace / "data"
@@ -144,7 +158,9 @@ def execute_run(
     rows: list[dict[str, Any]] = []
     raw_rows: list[dict[str, Any]] = []
     all_identical = True
-    measured_repeats = repeats >= 2
+    technical = technical_case_indexes(len(cases), technical_fraction)
+    technical_ids = [str(cases[index].get("id")) for index in technical]
+    measured_repeats = repeats >= 2 or bool(technical)
     capped = False
     failed = 0
 
@@ -173,8 +189,9 @@ def execute_run(
         error = ""
         signatures: list[str] = []
         first_tokens = None
+        case_repeats = max(1, repeats) + (1 if index in technical else 0)
         try:
-            for _ in range(max(1, repeats)):
+            for _ in range(case_repeats):
                 result = run_topology(
                     topology, backend, view, str(case.get("question", "")), policy
                 )
@@ -281,6 +298,8 @@ def execute_run(
         "actions": list(policy.get("actions", [])),
         "escalation_action": str(policy.get("escalation_action", "escalate")),
         "repeats": repeats,
+        "technical_repeat_fraction": float(technical_fraction or 0.0),
+        "technical_repeat_cases": technical_ids,
         "cap_usd": cap_usd,
         "cost_usd": round(tracker.spent_usd, 8),
         "fingerprint": harness_fingerprint(CODE_ROOT, data_dir),
@@ -435,6 +454,7 @@ def run_ws2(
     cap_usd: float = DEFAULT_CAP_USD,
     groups: list[str] | None = None,
     disabled_groups: list[str] | None = None,
+    technical_fraction: float = 0.0,
 ) -> list[dict[str, Any]]:
     manifests = []
     for config in _selected_models(workspace, model_names, groups, disabled_groups):
@@ -448,9 +468,20 @@ def run_ws2(
                     "single_call",
                     repeats=repeats,
                     cap_usd=cap_usd,
+                    technical_fraction=technical_fraction,
                 )
             )
     return manifests
+
+
+def _topology_set(topologies: list[str] | None) -> list[str]:
+    chosen = list(topologies or TOPOLOGIES)
+    unknown = sorted(set(chosen) - set(TOPOLOGIES))
+    if unknown:
+        raise ValueError(f"unknown topologies: {', '.join(unknown)}")
+    if not chosen:
+        raise ValueError("a run needs at least one topology")
+    return chosen
 
 
 def run_ws3(
@@ -461,11 +492,14 @@ def run_ws3(
     cap_usd: float = DEFAULT_CAP_USD,
     groups: list[str] | None = None,
     disabled_groups: list[str] | None = None,
+    topologies: list[str] | None = None,
+    technical_fraction: float = 0.0,
 ) -> list[dict[str, Any]]:
     context = context or best_context(workspace)
+    selected_topologies = _topology_set(topologies)
     manifests = []
     for config in _selected_models(workspace, model_names, groups, disabled_groups):
-        for topology in TOPOLOGIES:
+        for topology in selected_topologies:
             manifests.append(
                 execute_run(
                     workspace,
@@ -476,6 +510,7 @@ def run_ws3(
                     repeats=repeats,
                     cap_usd=cap_usd,
                     notes=[f"best context from ws2: {context}"],
+                    technical_fraction=technical_fraction,
                 )
             )
     return manifests
@@ -513,6 +548,7 @@ def run_ws4(
     cap_usd: float = DEFAULT_CAP_USD,
     groups: list[str] | None = None,
     disabled_groups: list[str] | None = None,
+    technical_fraction: float = 0.0,
 ) -> list[dict[str, Any]]:
     context = context or best_context(workspace)
     configs, notes = _ws4_configs(
@@ -530,6 +566,7 @@ def run_ws4(
                 repeats=repeats,
                 cap_usd=cap_usd,
                 notes=notes,
+                technical_fraction=technical_fraction,
             )
         )
     return manifests
@@ -542,6 +579,7 @@ def run_ablation(
     cap_usd: float = DEFAULT_CAP_USD,
     groups: list[str] | None = None,
     disabled_groups: list[str] | None = None,
+    technical_fraction: float = 0.0,
 ) -> list[dict[str, Any]]:
     config = _selected_models(workspace, model_names, groups, disabled_groups)[0]
     return [
@@ -556,6 +594,7 @@ def run_ablation(
             repeats=repeats,
             cap_usd=cap_usd,
             notes=["ablation: graph without rule nodes"],
+            technical_fraction=technical_fraction,
         ),
         execute_run(
             workspace,
@@ -568,6 +607,7 @@ def run_ablation(
             repeats=repeats,
             cap_usd=cap_usd,
             notes=["ablation: curated records with the policy rules appended"],
+            technical_fraction=technical_fraction,
         ),
     ]
 
@@ -579,6 +619,7 @@ def run_placebo(
     cap_usd: float = DEFAULT_CAP_USD,
     groups: list[str] | None = None,
     disabled_groups: list[str] | None = None,
+    technical_fraction: float = 0.0,
 ) -> list[dict[str, Any]]:
     config = _selected_models(workspace, model_names, groups, disabled_groups)[0]
     manifests = []
@@ -597,6 +638,7 @@ def run_placebo(
                 notes=[
                     "placebo: same format, records from another case, shifted to the target decision time"
                 ],
+                technical_fraction=technical_fraction,
             )
         )
     return manifests
@@ -690,6 +732,8 @@ def run_full(
     groups: list[str] | None = None,
     disabled_groups: list[str] | None = None,
     fraction: float = 1.0,
+    topologies: list[str] | None = None,
+    technical_fraction: float = 0.0,
 ) -> list[dict[str, Any]]:
     """Every context x every topology x every selected model.
 
@@ -702,8 +746,11 @@ def run_full(
         reasons = "; ".join(str(item.get("reason")) for item in skipped) or "none configured"
         raise ValueError(f"no models selected: {reasons}")
     contexts = [context] if context else list(REPRESENTATIONS)
-    total = len(configs) * len(contexts) * len(TOPOLOGIES)
-    cells = full_matrix_plan(configs, contexts, fraction=fraction)
+    selected_topologies = _topology_set(topologies)
+    total = len(configs) * len(contexts) * len(selected_topologies)
+    cells = full_matrix_plan(
+        configs, contexts, topologies=selected_topologies, fraction=fraction
+    )
     design = design_label(fraction, len(cells), total)
     selection_path = workspace / "results" / "selection.json"
     if not selection_path.is_file():
@@ -731,6 +778,7 @@ def run_full(
                 repeats=repeats,
                 cap_usd=cap_usd,
                 design=design,
+                technical_fraction=technical_fraction,
             )
         )
     return manifests
@@ -747,6 +795,8 @@ def run_all(
     groups: list[str] | None = None,
     disabled_groups: list[str] | None = None,
     fraction: float = 1.0,
+    design: str = "pilot",
+    force_main: bool = False,
 ) -> dict[str, Any]:
     workspace = workspace.resolve()
     if not (workspace / "data" / "policy.json").is_file():
@@ -754,7 +804,6 @@ def run_all(
 
         init_workspace(workspace)
     del accepted
-    ensure_default_prereg(workspace, ["ws2", "ws3", "ws4", "ablation", "placebo"])
 
     all_configs = load_model_configs(workspace)
     primary_models, primary_skipped = _select_models(workspace, model_names)
@@ -777,6 +826,17 @@ def run_all(
         reasons = "; ".join(str(item.get("reason")) for item in skipped) or "none configured"
         raise ValueError(f"no models selected: {reasons}")
 
+    cases = load_cases(workspace / "data")
+    design_info = resolve_design(
+        workspace,
+        design,
+        force=force_main,
+        repeats=repeats,
+        cases=cases,
+        model_configs=study_models,
+    )
+    ensure_default_prereg(workspace, ["ws2", "ws3", "ws4", "ablation", "placebo"])
+
     selection = selection_record(
         all_configs,
         study_models,
@@ -786,6 +846,7 @@ def run_all(
     )
     selection["generated_at"] = utc_now_iso()
     selection["primary_models"] = _names(primary_models)
+    selection["design_profile"] = design_summary(design_info)
     selection["design"] = (
         "full matrix"
         if full and float(fraction) >= 1.0
@@ -810,6 +871,7 @@ def run_all(
             _names(primary_models),
             repeats=repeats,
             cap_usd=cap_usd,
+            technical_fraction=design_info["repeat_fraction"],
         )
     )
     context = best_context(workspace)
@@ -822,6 +884,8 @@ def run_all(
                 repeats=repeats,
                 cap_usd=cap_usd,
                 fraction=fraction,
+                topologies=design_info["topologies"],
+                technical_fraction=design_info["repeat_fraction"],
             )
         )
     else:
@@ -832,6 +896,8 @@ def run_all(
                 context,
                 repeats=repeats,
                 cap_usd=cap_usd,
+                topologies=design_info["topologies"],
+                technical_fraction=design_info["repeat_fraction"],
             )
         )
         manifests.extend(
@@ -841,13 +907,26 @@ def run_all(
                 context,
                 repeats=repeats,
                 cap_usd=cap_usd,
+                technical_fraction=design_info["repeat_fraction"],
             )
         )
     manifests.extend(
-        run_ablation(workspace, _names(primary_models), repeats=repeats, cap_usd=cap_usd)
+        run_ablation(
+            workspace,
+            _names(primary_models),
+            repeats=repeats,
+            cap_usd=cap_usd,
+            technical_fraction=design_info["repeat_fraction"],
+        )
     )
     manifests.extend(
-        run_placebo(workspace, _names(primary_models), repeats=repeats, cap_usd=cap_usd)
+        run_placebo(
+            workspace,
+            _names(primary_models),
+            repeats=repeats,
+            cap_usd=cap_usd,
+            technical_fraction=design_info["repeat_fraction"],
+        )
     )
     summary = score_all(workspace)
     from .report import write_report
@@ -862,4 +941,5 @@ def run_all(
         "story": str(story_path),
         "best_context": context,
         "selection": selection,
+        "design": design_info,
     }

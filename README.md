@@ -121,6 +121,54 @@ validates it: five or more cases, the four adversarial types, the action vocabul
 between the two key engines. It refuses a bed whose policy collapses every case to one decision. A
 small local model may need several attempts; use a strong model for a first draft and review it.
 
+### Pilot and main design profiles
+
+Both `oic-bench all` and `python3 run.py` choose a design profile. The default is **pilot**, which
+is explicitly exploratory. **Main** is opt-in and is refused unless its inputs are present and
+consistent. On a TTY, the command asks which profile to use; `--design pilot|main` answers without
+a prompt.
+
+```bash
+oic-bench all --yes --design pilot                 # default: any declared case count
+oic-bench all --yes --design main                  # refuses if a precondition is missing
+oic-bench all --yes --design main --force-main     # runs, labelled "main with unmet preconditions"
+python3 run.py --design main                       # same rules for the team entrypoint
+```
+
+A **pilot** run accepts any declared case count, a `PROVISIONAL` gold key, all nine topologies,
+selectable provider groups, and 1–5 temperature-0 technical repeats. Its report says
+`pilot (exploratory)` and never claims the confirmatory main design.
+
+A **main** run requires all of the following. Missing inputs are listed one by one, and the run is
+refused rather than silently relabelled:
+
+- **Sample.** At least 200 independent cases, or a pre-registered `n_cases` equal to the bed size
+  plus a `power_analysis`. The report states the sample limit either way.
+- **Signed gold key.** `data/gold_key.json` with `status: SIGNED`, a named `signed_by` (or
+  `signature`), and a `cases` object covering every case with a `decision` and a `rule`.
+  `PROVISIONAL` is not accepted for main.
+- **Signed loss matrix.** `data/loss_matrix.json` with `status: SIGNED`, a named `signed_by`,
+  `actions`, and `costs` with a non-negative number for every actual × predicted action pair. It may
+  also be embedded in the signed gold key as `loss_matrix`.
+- **Model manifest.** `data/model_manifest.json` with one entry per selected model and the fields
+  `family`, `size`, `total_parameters`, `active_parameters`, `checkpoint`, and
+  `quantization.local`. The report does not claim causal effects beyond this manifest.
+- **Pre-registered protocol.** `prereg/protocol.json` with `status: PRE-REGISTERED`, the hypotheses
+  `h1` (context), `h2` (scale association), `h3` (combination), an `analysis_plan`, the
+  pre-registered `topologies`, and `technical_repeats: {"primary": 1, "fraction": 0.1}` (about 10%;
+  5%–20% is accepted). The topology set must be the three required topologies
+  (`single_call`, `plan_execute`, `verifier`) or be explicitly declared with
+  `topologies_explicit: true`.
+- **Temperature and repeats.** Temperature stays `0.0`: one primary repeat per case plus the
+  declared technical-repeat subset.
+
+Every report — pilot, confirmatory, or forced main — includes the design profile, the full
+precondition checklist with unmet items, the sample/saturation limits, the enabled and disabled
+provider groups, context × model tables per group, the combination leaderboard, cost per correct
+answer, tokens, latency p50/p95, and the local-TCO-versus-hosted-list-price basis. A pilot cannot
+claim main; a main run cannot claim causality beyond its signed model manifest; and a forced main is
+labelled exactly `main with unmet preconditions` everywhere.
+
 ## What is in the box
 
 - **Frozen bed** — five synthetic agriculture cases with evidence records (`id`, `kind`,
@@ -146,13 +194,15 @@ small local model may need several attempts; use a strong model for a first draf
   and capped runs are kept.
 - **Statistics** — exact two-tailed McNemar on correct-only discordant pairs; key-sensitivity
   rescoring under perturbed gold keys, with a statement about whether the ranking survives.
-- **Report** — one offline HTML file: executive brief, Workstreams WS1–WS4, the enabled/disabled
-  test-model groups with the reason for every skipped model, ingestion effort, interactive
-  explorer, where the advantage lives, context × model views per provider group, a combination
-  leaderboard over context × topology × model (not only marginal winners), the full model ×
-  topology table with coverage, cost per correct answer with the provider group explicit
-  (local $0 at list price vs hosted list price), tokens, steps, latency p50/p95, and the mandatory
-  caveats. A fractional design is labelled fractional everywhere; it is never called full.
+- **Report** — one offline HTML file: executive brief, design profile with its precondition checklist
+  and unmet items, Workstreams WS1–WS4, the enabled/disabled test-model groups with the reason for
+  every skipped model, ingestion effort, interactive explorer, where the advantage lives, context ×
+  model views per provider group, a combination leaderboard over context × topology × model (not
+  only marginal winners), the full model × topology table with coverage, cost per correct answer
+  with the provider group explicit (local $0 at list price plus the unmeasured local TCO vs hosted
+  list price), tokens, steps, latency p50/p95, and the mandatory caveats. A pilot is labelled
+  exploratory, a forced main is labelled with its unmet preconditions, and a fractional design is
+  labelled fractional everywhere; it is never called full.
 
 ## Philosophy
 

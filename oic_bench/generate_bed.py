@@ -21,7 +21,7 @@ from .backends import (
     load_model_configs,
     make_backend,
 )
-BATCHED_CASE_THRESHOLD = 24
+BATCHED_CASE_THRESHOLD = 6
 
 from .bed import (
     MAX_ACTIONS,

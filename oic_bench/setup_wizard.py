@@ -192,6 +192,7 @@ def run_setup(
         config = {
             "name": f"ollama-{model}",
             "backend": "ollama",
+            "group": "local",
             "model": model,
             "base_url": url,
             "label": f"ollama:{model}",
@@ -221,6 +222,7 @@ def run_setup(
         config = {
             "name": f"watsonx-{model}",
             "backend": "watsonx",
+            "group": "watsonx",
             "model": model,
             "project": project,
             "url": url,
@@ -245,6 +247,7 @@ def run_setup(
         config = {
             "name": f"curvebend-{model}",
             "backend": "openai_compatible",
+            "group": "curvebend",
             "model": model,
             "base_url": url,
             "key_env": key_env,
@@ -272,6 +275,7 @@ def run_setup(
         config = {
             "name": f"openai-compatible-{model}",
             "backend": "openai_compatible",
+            "group": "curvebend",
             "model": model,
             "base_url": url,
             "key_env": key_env,

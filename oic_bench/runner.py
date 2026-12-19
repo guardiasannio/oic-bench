@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from .backends import (
     make_backend,
 )
 from .bed import answer_key, load_cases, load_policy
+from .groups import group_of, select_models, selection_record
 from .prereg import ensure_default_prereg
 from .representations import REPRESENTATIONS, build_representation
 from .scoring import is_safe, score_all, summarize
@@ -116,6 +118,7 @@ def execute_run(
     include_rules_in_curated: bool = False,
     placebo: bool = False,
     notes: list[str] | None = None,
+    design: str | None = None,
 ) -> dict[str, Any]:
     workspace = workspace.resolve()
     data_dir = workspace / "data"
@@ -268,6 +271,9 @@ def execute_run(
         "model": str(model_config.get("name")),
         "model_id": str(model_config.get("model", model_config.get("name"))),
         "backend": str(model_config.get("backend", "stub")),
+        "group": group_of(model_config),
+        "provider": group_of(model_config),
+        "design": design,
         "context": context_label,
         "representation": representation,
         "topology": topology,
@@ -306,16 +312,97 @@ def execute_run(
     return manifest
 
 
-def _selected_models(workspace: Path, names: list[str] | None) -> list[dict[str, Any]]:
+def _select_models(
+    workspace: Path,
+    names: list[str] | None = None,
+    groups: list[str] | None = None,
+    disabled_groups: list[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Select configured models by explicit name or by test-model group.
+
+    Name selection stays exact (the primary model is named). Group selection
+    goes through :mod:`oic_bench.groups`, which records an absent-key group as
+    skipped instead of letting it become a failed run.
+    """
     configs = load_model_configs(workspace)
-    if not names:
-        return configs
-    wanted = set(names)
-    selected = [config for config in configs if str(config.get("name")) in wanted]
-    missing = wanted - {str(config.get("name")) for config in selected}
-    if missing:
-        raise KeyError(f"unknown models: {sorted(missing)}")
+    if names:
+        wanted = set(names)
+        selected = [config for config in configs if str(config.get("name")) in wanted]
+        missing = wanted - {str(config.get("name")) for config in selected}
+        if missing:
+            raise KeyError(f"unknown models: {sorted(missing)}")
+        return selected, []
+    return select_models(
+        workspace,
+        configs,
+        enabled=groups,
+        disabled=disabled_groups,
+    )
+
+
+def _selected_models(
+    workspace: Path,
+    names: list[str] | None = None,
+    groups: list[str] | None = None,
+    disabled_groups: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    selected, skipped = _select_models(workspace, names, groups, disabled_groups)
+    if not selected:
+        reasons = "; ".join(str(item.get("reason")) for item in skipped) or "none configured"
+        raise ValueError(f"no models selected: {reasons}")
     return selected
+
+
+def _names(configs: list[dict[str, Any]]) -> list[str]:
+    return [str(config.get("name")) for config in configs]
+
+
+def _union_models(*collections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    merged: list[dict[str, Any]] = []
+    for collection in collections:
+        for config in collection:
+            name = str(config.get("name"))
+            if name in seen:
+                continue
+            seen.add(name)
+            merged.append(config)
+    return merged
+
+
+def full_matrix_plan(
+    configs: list[dict[str, Any]],
+    contexts: list[str] | None = None,
+    topologies: list[str] | None = None,
+    fraction: float = 1.0,
+) -> list[tuple[str, str, dict[str, Any]]]:
+    """Every context x topology x model, or an explicit deterministic fraction.
+
+    A fractional plan is a design choice, not a silent shortcut: the caller
+    stores the returned design label on every manifest and the report repeats
+    it. ``fraction=1.0`` is the full matrix.
+    """
+    if not (0.0 < float(fraction) <= 1.0):
+        raise ValueError("--fraction must be greater than 0 and at most 1")
+    contexts = contexts or list(REPRESENTATIONS)
+    topologies = topologies or list(TOPOLOGIES)
+    cells = [
+        (context, topology, config)
+        for config in configs
+        for context in contexts
+        for topology in topologies
+    ]
+    if float(fraction) >= 1.0 or not cells:
+        return cells
+    count = max(1, math.ceil(len(cells) * float(fraction)))
+    step = len(cells) / float(count)
+    return [cells[min(int(index * step), len(cells) - 1)] for index in range(count)]
+
+
+def design_label(fraction: float, planned: int, total: int) -> str:
+    if float(fraction) >= 1.0:
+        return "full"
+    return f"fractional {float(fraction):.2f} ({planned}/{total} cells)"
 
 
 def best_context(workspace: Path) -> str:
@@ -346,9 +433,11 @@ def run_ws2(
     model_names: list[str] | None = None,
     repeats: int = 1,
     cap_usd: float = DEFAULT_CAP_USD,
+    groups: list[str] | None = None,
+    disabled_groups: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     manifests = []
-    for config in _selected_models(workspace, model_names):
+    for config in _selected_models(workspace, model_names, groups, disabled_groups):
         for context in REPRESENTATIONS:
             manifests.append(
                 execute_run(
@@ -370,10 +459,12 @@ def run_ws3(
     context: str | None = None,
     repeats: int = 1,
     cap_usd: float = DEFAULT_CAP_USD,
+    groups: list[str] | None = None,
+    disabled_groups: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     context = context or best_context(workspace)
     manifests = []
-    for config in _selected_models(workspace, model_names):
+    for config in _selected_models(workspace, model_names, groups, disabled_groups):
         for topology in TOPOLOGIES:
             manifests.append(
                 execute_run(
@@ -420,9 +511,13 @@ def run_ws4(
     context: str | None = None,
     repeats: int = 1,
     cap_usd: float = DEFAULT_CAP_USD,
+    groups: list[str] | None = None,
+    disabled_groups: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     context = context or best_context(workspace)
-    configs, notes = _ws4_configs(_selected_models(workspace, model_names))
+    configs, notes = _ws4_configs(
+        _selected_models(workspace, model_names, groups, disabled_groups)
+    )
     manifests = []
     for config in configs:
         manifests.append(
@@ -445,8 +540,10 @@ def run_ablation(
     model_names: list[str] | None = None,
     repeats: int = 1,
     cap_usd: float = DEFAULT_CAP_USD,
+    groups: list[str] | None = None,
+    disabled_groups: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    config = _selected_models(workspace, model_names)[0]
+    config = _selected_models(workspace, model_names, groups, disabled_groups)[0]
     return [
         execute_run(
             workspace,
@@ -480,8 +577,10 @@ def run_placebo(
     model_names: list[str] | None = None,
     repeats: int = 1,
     cap_usd: float = DEFAULT_CAP_USD,
+    groups: list[str] | None = None,
+    disabled_groups: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    config = _selected_models(workspace, model_names)[0]
+    config = _selected_models(workspace, model_names, groups, disabled_groups)[0]
     manifests = []
     for context in REPRESENTATIONS:
         manifests.append(
@@ -588,28 +687,52 @@ def run_full(
     context: str | None = None,
     repeats: int = 1,
     cap_usd: float = DEFAULT_CAP_USD,
+    groups: list[str] | None = None,
+    disabled_groups: list[str] | None = None,
+    fraction: float = 1.0,
 ) -> list[dict[str, Any]]:
     """Every context x every topology x every selected model.
 
-    This is the full matrix the report's model x topology table needs. It is
-    deliberately separate from `all`, which keeps the cheaper ws2 -> ws4 path.
+    This is the full matrix the report's model x topology table needs. A
+    ``fraction`` below 1 runs a deterministic subset and labels it fractional
+    on every manifest; it is never reported as the full matrix.
     """
-    manifests: list[dict[str, Any]] = []
+    configs, skipped = _select_models(workspace, model_names, groups, disabled_groups)
+    if not configs:
+        reasons = "; ".join(str(item.get("reason")) for item in skipped) or "none configured"
+        raise ValueError(f"no models selected: {reasons}")
     contexts = [context] if context else list(REPRESENTATIONS)
-    for config in _selected_models(workspace, model_names):
-        for ctx in contexts:
-            for topology in TOPOLOGIES:
-                manifests.append(
-                    execute_run(
-                        workspace,
-                        "full",
-                        config,
-                        ctx,
-                        topology,
-                        repeats=repeats,
-                        cap_usd=cap_usd,
-                    )
-                )
+    total = len(configs) * len(contexts) * len(TOPOLOGIES)
+    cells = full_matrix_plan(configs, contexts, fraction=fraction)
+    design = design_label(fraction, len(cells), total)
+    selection_path = workspace / "results" / "selection.json"
+    if not selection_path.is_file():
+        # A standalone `run full` still records what was on, off and skipped,
+        # so the report can show the same selection table as `all`.
+        record = selection_record(
+            load_model_configs(workspace),
+            configs,
+            skipped,
+            enabled=groups,
+            disabled=disabled_groups,
+        )
+        record["generated_at"] = utc_now_iso()
+        record["design"] = design
+        write_json(selection_path, record)
+    manifests: list[dict[str, Any]] = []
+    for ctx, topology, config in cells:
+        manifests.append(
+            execute_run(
+                workspace,
+                "full",
+                config,
+                ctx,
+                topology,
+                repeats=repeats,
+                cap_usd=cap_usd,
+                design=design,
+            )
+        )
     return manifests
 
 
@@ -621,6 +744,9 @@ def run_all(
     model_names: list[str] | None = None,
     test_model_names: list[str] | None = None,
     full: bool = False,
+    groups: list[str] | None = None,
+    disabled_groups: list[str] | None = None,
+    fraction: float = 1.0,
 ) -> dict[str, Any]:
     workspace = workspace.resolve()
     if not (workspace / "data" / "policy.json").is_file():
@@ -629,6 +755,48 @@ def run_all(
         init_workspace(workspace)
     del accepted
     ensure_default_prereg(workspace, ["ws2", "ws3", "ws4", "ablation", "placebo"])
+
+    all_configs = load_model_configs(workspace)
+    primary_models, primary_skipped = _select_models(workspace, model_names)
+    if groups is not None or disabled_groups is not None:
+        test_models, test_skipped = _select_models(
+            workspace, None, groups, disabled_groups
+        )
+    else:
+        test_models, test_skipped = _select_models(workspace, test_model_names)
+    skipped = primary_skipped + test_skipped
+    if model_names is None:
+        # No named primary: CurveBend stays the generation path when it is
+        # among the enabled groups; the other groups only feed WS3/WS4.
+        curvebend_models = [
+            config for config in test_models if group_of(config) == "curvebend"
+        ]
+        primary_models = curvebend_models or test_models
+    study_models = _union_models(primary_models, test_models)
+    if not study_models:
+        reasons = "; ".join(str(item.get("reason")) for item in skipped) or "none configured"
+        raise ValueError(f"no models selected: {reasons}")
+
+    selection = selection_record(
+        all_configs,
+        study_models,
+        skipped,
+        enabled=groups,
+        disabled=disabled_groups,
+    )
+    selection["generated_at"] = utc_now_iso()
+    selection["primary_models"] = _names(primary_models)
+    selection["design"] = (
+        "full matrix"
+        if full and float(fraction) >= 1.0
+        else (
+            f"fractional {float(fraction):.2f} full-matrix design"
+            if full
+            else "ws2 -> ws3/ws4"
+        )
+    )
+    write_json(workspace / "results" / "selection.json", selection)
+
     ws1 = run_ws1(workspace)
     if ws1.get("status") != "ok":
         raise ValueError(
@@ -637,7 +805,12 @@ def run_all(
         )
     manifests = [ws1]
     manifests.extend(
-        run_ws2(workspace, model_names, repeats=repeats, cap_usd=cap_usd)
+        run_ws2(
+            workspace,
+            _names(primary_models),
+            repeats=repeats,
+            cap_usd=cap_usd,
+        )
     )
     context = best_context(workspace)
     if full:
@@ -645,16 +818,17 @@ def run_all(
         manifests.extend(
             run_full(
                 workspace,
-                model_names=model_names,
+                model_names=_names(study_models),
                 repeats=repeats,
                 cap_usd=cap_usd,
+                fraction=fraction,
             )
         )
     else:
         manifests.extend(
             run_ws3(
                 workspace,
-                model_names,
+                _names(study_models),
                 context,
                 repeats=repeats,
                 cap_usd=cap_usd,
@@ -663,14 +837,18 @@ def run_all(
         manifests.extend(
             run_ws4(
                 workspace,
-                test_model_names,
+                _names(study_models),
                 context,
                 repeats=repeats,
                 cap_usd=cap_usd,
             )
         )
-    manifests.extend(run_ablation(workspace, model_names, repeats=repeats, cap_usd=cap_usd))
-    manifests.extend(run_placebo(workspace, model_names, repeats=repeats, cap_usd=cap_usd))
+    manifests.extend(
+        run_ablation(workspace, _names(primary_models), repeats=repeats, cap_usd=cap_usd)
+    )
+    manifests.extend(
+        run_placebo(workspace, _names(primary_models), repeats=repeats, cap_usd=cap_usd)
+    )
     summary = score_all(workspace)
     from .report import write_report
     from .story import write_story
@@ -683,4 +861,5 @@ def run_all(
         "report": str(report_path),
         "story": str(story_path),
         "best_context": context,
+        "selection": selection,
     }

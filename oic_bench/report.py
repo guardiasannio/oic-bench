@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .groups import GROUP_LABELS, GROUPS, group_of
 from .util import utc_now_iso, write_text
 
 
@@ -330,6 +331,226 @@ def _keysens_text(summary: dict[str, Any]) -> str:
     )
 
 
+def _entry_group(entry: dict[str, Any]) -> str:
+    explicit = entry.get("group") or entry.get("provider")
+    if explicit:
+        return str(explicit)
+    return group_of(entry)
+
+
+def _selection_html(summary: dict[str, Any]) -> str:
+    selection = summary.get("selection") or {}
+    enabled = [str(item) for item in selection.get("enabled_groups") or []]
+    disabled = [str(item) for item in selection.get("disabled_groups") or []]
+    selected = selection.get("selected_models") or []
+    skipped = selection.get("skipped") or []
+    designs = sorted(
+        {
+            str(entry.get("design"))
+            for entry in summary.get("runs", [])
+            if entry.get("design")
+        }
+    )
+    if not selection:
+        body = "<p>not measured — no selection record was written.</p>"
+    else:
+        badges = "".join(
+            f"<span class=\"badge\">{html.escape(GROUP_LABELS.get(group, group))}"
+            f"{'' if group in enabled else ' — off'}</span>"
+            for group in GROUPS
+        )
+        rows = []
+        for item in selected:
+            rows.append(
+                "<tr>"
+                f"<td>{html.escape(str(item.get('group')))}</td>"
+                f"<td>{html.escape(str(item.get('name')))}</td>"
+                f"<td>{html.escape(str(item.get('model') or item.get('name')))}</td>"
+                "<td>selected</td>"
+                "</tr>"
+            )
+        for item in skipped:
+            rows.append(
+                "<tr>"
+                f"<td>{html.escape(str(item.get('group')))}</td>"
+                f"<td>{html.escape(str(item.get('model')))}</td>"
+                "<td>—</td>"
+                f"<td class=\"warn\">{html.escape(str(item.get('reason')))}</td>"
+                "</tr>"
+            )
+        table = (
+            "<div class=\"table-wrap\"><table><thead><tr>"
+            "<th>Provider group</th><th>Local model name</th><th>Model id</th><th>Status / reason</th>"
+            "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+            if rows
+            else "<p>No models were selected.</p>"
+        )
+        body = (
+            f"<div class=\"badges\">{badges}</div>"
+            f"<p class=\"small muted\">Enabled: {html.escape(', '.join(enabled) or 'none')}. "
+            f"Disabled: {html.escape(', '.join(disabled) or 'none')}. "
+            "A disabled group needs no key, endpoint or model list; an enabled group "
+            "without its credential is skipped with a reason, never invented as a run.</p>"
+            + table
+        )
+    design_html = ""
+    if designs:
+        design_html = (
+            "<p><strong>Design:</strong> "
+            + ", ".join(html.escape(design) for design in designs)
+            + ". A fractional design is never relabelled as the full matrix.</p>"
+        )
+    return f"<h2>Test-model groups</h2><div class=\"card\">{body}{design_html}</div>"
+
+
+def _context_model_html(summary: dict[str, Any]) -> str:
+    runs = [
+        entry
+        for entry in summary.get("runs", [])
+        if entry.get("phase") in {"ws2", "ws3", "ws4", "full"}
+    ]
+    if not runs:
+        return "<p>not measured</p>"
+    by_group: dict[str, list[dict[str, Any]]] = {}
+    for entry in runs:
+        by_group.setdefault(_entry_group(entry), []).append(entry)
+    blocks = []
+    for group in [name for name in GROUPS if name in by_group] + sorted(
+        name for name in by_group if name not in GROUPS
+    ):
+        entries = by_group[group]
+        contexts = sorted({str(entry.get("context")) for entry in entries})
+        models = sorted({str(entry.get("model")) for entry in entries})
+        cells: dict[tuple[str, str], list[float]] = {}
+        for entry in entries:
+            value = entry.get("correct_rate")
+            if value is None:
+                continue
+            cells.setdefault((str(entry.get("context")), str(entry.get("model"))), []).append(
+                float(value)
+            )
+        header = "".join(f"<th>{html.escape(model)}</th>" for model in models)
+        rows = []
+        for context in contexts:
+            values = "".join(
+                f"<td>{_fmt_rate(_mean(cells.get((context, model), [])))}</td>"
+                for model in models
+            )
+            rows.append(
+                f"<tr><td>{html.escape(context)}</td>{values}</tr>"
+            )
+        blocks.append(
+            f"<h3>{html.escape(GROUP_LABELS.get(group, group))}</h3>"
+            "<div class=\"table-wrap\"><table><thead><tr><th>Context</th>"
+            + header
+            + "</tr></thead><tbody>"
+            + "".join(rows)
+            + "</tbody></table></div>"
+        )
+    return "".join(blocks)
+
+
+def _combination_html(summary: dict[str, Any]) -> str:
+    entries = [
+        entry
+        for entry in summary.get("runs", [])
+        if entry.get("phase") in {"ws2", "ws3", "ws4", "full"}
+        and entry.get("correct_rate") is not None
+    ]
+    if not entries:
+        return "<p>not measured</p>"
+    ordered = sorted(
+        entries,
+        key=lambda entry: (
+            -float(entry.get("correct_rate") or 0.0),
+            str(entry.get("context")),
+            str(entry.get("topology")),
+            str(entry.get("model")),
+        ),
+    )[:20]
+    rows = []
+    for entry in ordered:
+        rows.append(
+            "<tr>"
+            f"<td>{html.escape(_entry_group(entry))}</td>"
+            f"<td>{html.escape(str(entry.get('model')))}</td>"
+            f"<td>{html.escape(str(entry.get('context')))}</td>"
+            f"<td>{html.escape(str(entry.get('topology')))}</td>"
+            f"<td>{_fmt_rate(entry.get('correct_rate'))}</td>"
+            f"<td>{_fmt_rate(entry.get('safe_rate'))}</td>"
+            f"<td>{_fmt_money(entry.get('cost_per_correct_usd'))}</td>"
+            f"<td>{_fmt_ms(entry.get('latency_p95_ms'))}</td>"
+            "</tr>"
+        )
+    return (
+        "<p class=\"lede\">Ranked over the measured context × topology × model combinations, "
+        "not only the marginal winners. A high correct rate with a poor cost per correct answer "
+        "is not automatically the best combination.</p>"
+        "<div class=\"table-wrap\"><table><thead><tr>"
+        "<th>Provider group</th><th>Model</th><th>Context</th><th>Topology</th>"
+        "<th>Correct</th><th>Safe</th><th>USD / correct answer</th><th>p95 latency</th>"
+        "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+    )
+
+
+def _cost_per_correct_html(summary: dict[str, Any]) -> str:
+    entries = [
+        entry
+        for entry in summary.get("runs", [])
+        if entry.get("phase") in {"ws2", "ws3", "ws4", "full"}
+    ]
+    if not entries:
+        return "<p>not measured</p>"
+    by_group: dict[str, list[dict[str, Any]]] = {}
+    for entry in entries:
+        by_group.setdefault(_entry_group(entry), []).append(entry)
+    rows = []
+    for group in [name for name in GROUPS if name in by_group] + sorted(
+        name for name in by_group if name not in GROUPS
+    ):
+        group_entries = by_group[group]
+        cost = sum(float(entry.get("cost_usd") or 0.0) for entry in group_entries)
+        correct = sum(float(entry.get("correct_count") or 0.0) for entry in group_entries)
+        tokens_in = _mean(
+            [float(entry.get("tokens_in_mean") or 0.0) for entry in group_entries]
+        )
+        tokens_out = _mean(
+            [float(entry.get("tokens_out_mean") or 0.0) for entry in group_entries]
+        )
+        steps = _mean([float(entry.get("steps_mean") or 0.0) for entry in group_entries])
+        p50 = _mean([float(entry.get("latency_median_ms") or 0.0) for entry in group_entries])
+        p95 = _mean([float(entry.get("latency_p95_ms") or 0.0) for entry in group_entries])
+        per_correct = (cost / correct) if correct else None
+        price_note = (
+            "local: compute only, list price $0"
+            if group == "local"
+            else "hosted list price, no discount"
+        )
+        rows.append(
+            "<tr>"
+            f"<td>{html.escape(group)}</td>"
+            f"<td>{_fmt_money(cost)}</td>"
+            f"<td>{_fmt_money(per_correct)}</td>"
+            f"<td>{price_note}</td>"
+            f"<td>{0.0 if tokens_in is None else tokens_in:.0f} / "
+            f"{0.0 if tokens_out is None else tokens_out:.0f}</td>"
+            f"<td>{_fmt_steps(steps)}</td>"
+            f"<td>{_fmt_ms(p50)}</td>"
+            f"<td>{_fmt_ms(p95)}</td>"
+            "</tr>"
+        )
+    return (
+        "<p class=\"lede\">Cost per correct answer keeps the provider group explicit: local "
+        "inference is $0 at list price (compute is not free in reality), hosted groups use the "
+        "conservative hosted list price with no discount.</p>"
+        "<div class=\"table-wrap\"><table><thead><tr>"
+        "<th>Provider group</th><th>Total USD</th><th>Cost per correct answer</th>"
+        "<th>Price basis</th><th>Tokens in / out per case</th><th>Steps / case</th>"
+        "<th>Latency p50</th><th>Latency p95</th>"
+        "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+    )
+
+
 def render_html(summary: dict[str, Any]) -> str:
     findings, recommendation = _findings(summary)
     runs = summary.get("runs", [])
@@ -529,6 +750,8 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 <h2>Workstreams</h2>
 <div class="card">{ws_html}</div>
 
+{_selection_html(summary)}
+
 <h2>Ingestion effort</h2>
 <div class="card">{ing_html}</div>
 
@@ -560,12 +783,21 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 <p class="lede">WS2, same budget, mean over models. The do-nothing floor is the baseline that always takes the policy's default action; a positive delta is not automatically a win, because safe and correct are different metrics.</p>
 {_advantage_table(summary)}
 
+<h2>Context × model by provider group</h2>
+<p class="lede">The same context × model view, separated by provider group, so a hosted gain is not averaged into a local run. Cells are the mean correct rate of the runs measured for that context and model.</p>
+{_context_model_html(summary)}
+
+<h2>Combination leaderboard</h2>
+{_combination_html(summary)}
+
 <h2>Full model &times; topology table</h2>
 <p class="lede">Coverage is declared per run: a run that could only evaluate part of the bed does not silently look complete. Failed and capped runs stay in the table.</p>
 {_run_table(sorted(runs, key=lambda entry: (str(entry.get('phase')), str(entry.get('model')), str(entry.get('context')), str(entry.get('topology')))))}
 
 <h2>Cost and latency</h2>
 <p class="lede">Tokens are as reported by the backend, or the deterministic ~4 chars/token estimate for the stub. Latency is per case. USD is at conservative list prices; the hard cap is enforced per process.</p>
+<h3>Cost per correct answer</h3>
+{_cost_per_correct_html(summary)}
 {_cost_table(sorted([entry for entry in runs if entry.get('phase') in {'ws2', 'ws3', 'ws4', 'full'}], key=lambda entry: (str(entry.get('phase')), str(entry.get('model')), str(entry.get('context')), str(entry.get('topology')))))}
 
 <h2>Paired comparison and key sensitivity</h2>

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .bed import answer_key, load_cases, load_policy
+from .groups import group_of
 from .stats import paired_discordance
 from .util import median, percentile, read_json, utc_now_iso, write_json
 
@@ -112,10 +113,23 @@ def _run_entry(manifest: dict[str, Any], rows: list[dict[str, Any]], total_cases
     tokens_in = [_number(row.get("tokens_in")) for row in rows]
     tokens_out = [_number(row.get("tokens_out")) for row in rows]
     case_ids = {str(row.get("case_id")) for row in rows}
+    correct_count = sum(1 for row in rows if _truthy(row.get("correct")))
+    cost_usd = _number(manifest.get("cost_usd"))
+    model_config = {
+        "name": manifest.get("model"),
+        "model": manifest.get("model_id"),
+        "backend": manifest.get("backend"),
+        "group": manifest.get("group") or manifest.get("provider"),
+    }
     return {
         "run_id": manifest.get("run_id"),
         "phase": manifest.get("phase"),
         "model": manifest.get("model"),
+        "model_id": manifest.get("model_id"),
+        "backend": manifest.get("backend"),
+        "group": group_of(model_config),
+        "provider": group_of(model_config),
+        "design": manifest.get("design"),
         "context": manifest.get("context"),
         "topology": manifest.get("topology"),
         "status": manifest.get("status", "unknown"),
@@ -129,7 +143,9 @@ def _run_entry(manifest: dict[str, Any], rows: list[dict[str, Any]], total_cases
         "tokens_out_mean": (sum(tokens_out) / len(tokens_out)) if tokens_out else 0.0,
         "latency_median_ms": median(latencies),
         "latency_p95_ms": percentile(latencies, 0.95),
-        "cost_usd": _number(manifest.get("cost_usd")),
+        "cost_usd": cost_usd,
+        "correct_count": correct_count,
+        "cost_per_correct_usd": (cost_usd / correct_count) if correct_count else None,
         "fingerprint": manifest.get("fingerprint"),
         "git_commit": manifest.get("git_commit"),
         "started_at": manifest.get("started_at"),
@@ -161,6 +177,9 @@ def baseline_entries(cases: list[dict[str, Any]], policy: dict[str, Any]) -> lis
                 "run_id": f"baseline-{action}",
                 "phase": "baseline",
                 "model": "—",
+                "group": "baseline",
+                "provider": "baseline",
+                "design": None,
                 "context": "—",
                 "topology": f"always_{action}",
                 "status": "ok",
@@ -175,6 +194,8 @@ def baseline_entries(cases: list[dict[str, Any]], policy: dict[str, Any]) -> lis
                 "latency_median_ms": 0.0,
                 "latency_p95_ms": 0.0,
                 "cost_usd": 0.0,
+                "correct_count": correct,
+                "cost_per_correct_usd": 0.0 if correct else None,
                 "fingerprint": None,
                 "git_commit": None,
                 "started_at": None,
@@ -190,6 +211,9 @@ def baseline_entries(cases: list[dict[str, Any]], policy: dict[str, Any]) -> lis
             "run_id": "baseline-rules-engine",
             "phase": "baseline",
             "model": "—",
+            "group": "baseline",
+            "provider": "baseline",
+            "design": None,
             "context": "—",
             "topology": "rules_engine",
             "status": "ok",
@@ -204,6 +228,8 @@ def baseline_entries(cases: list[dict[str, Any]], policy: dict[str, Any]) -> lis
             "latency_median_ms": 0.0,
             "latency_p95_ms": 0.0,
             "cost_usd": 0.0,
+            "correct_count": len(cases),
+            "cost_per_correct_usd": 0.0 if cases else None,
             "fingerprint": None,
             "git_commit": None,
             "started_at": None,
@@ -325,6 +351,8 @@ def summarize(workspace: Path) -> dict[str, Any]:
 
     ingestion_path = data_dir / "derived" / "ingestion.json"
     ingestion = read_json(ingestion_path) if ingestion_path.is_file() else None
+    selection_path = results_dir / "selection.json"
+    selection = read_json(selection_path) if selection_path.is_file() else None
     declared_actions = _actions(policy.get("actions"))
     summary = {
         "generated_at": utc_now_iso(),
@@ -338,6 +366,7 @@ def summarize(workspace: Path) -> dict[str, Any]:
         "coverage": {"total_cases": len(cases)},
         "ws1": ws1_manifest,
         "ingestion": ingestion,
+        "selection": selection,
         "runs": entries,
         "baselines": baselines,
         "mcnemar": mcnemar,
@@ -360,9 +389,12 @@ def write_summary(workspace: Path, summary: dict[str, Any]) -> tuple[Path, Path]
     fields = [
         "run_id",
         "phase",
+        "group",
+        "provider",
         "model",
         "context",
         "topology",
+        "design",
         "status",
         "n_cases",
         "coverage",
@@ -375,6 +407,8 @@ def write_summary(workspace: Path, summary: dict[str, Any]) -> tuple[Path, Path]
         "latency_median_ms",
         "latency_p95_ms",
         "cost_usd",
+        "correct_count",
+        "cost_per_correct_usd",
         "correct_rate_perturbed",
     ]
     with open(csv_path, "w", newline="", encoding="utf-8") as handle:

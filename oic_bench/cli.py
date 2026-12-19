@@ -137,7 +137,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bed_generate.add_argument("--attempts", type=int, default=3)
     bed_generate.add_argument("--cap-usd", type=float, default=DEFAULT_CAP_USD)
-    bed_generate.add_argument("--replace", action="store_true", help="replace existing case files")
+    bed_generate.add_argument(
+        "--cases", type=int, default=6, help="number of cases to generate (default 6)"
+    )
+    bed_generate.add_argument(
+        "--replace",
+        action="store_true",
+        default=True,
+        help="replace existing case files (default; use --no-replace to keep them)",
+    )
+    bed_generate.add_argument("--no-replace", dest="replace", action="store_false")
 
     prereg = sub.add_parser("prereg", help="write a pre-registration")
     prereg_sub = prereg.add_subparsers(dest="prereg_command")
@@ -397,6 +406,7 @@ def cmd_bed(args: argparse.Namespace) -> int:
             attempts=args.attempts,
             cap_usd=args.cap_usd,
             replace=args.replace,
+            case_count=args.cases,
             action_count=args.actions,
         )
         if not generated.get("ok"):

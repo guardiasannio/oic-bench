@@ -33,6 +33,24 @@ def _policy() -> dict:
     }
 
 
+class HeadlineCountTests(unittest.TestCase):
+    def test_failed_cases_are_not_recounted_as_correct(self) -> None:
+        from run import _headline_counts
+
+        self.assertEqual(
+            _headline_counts(
+                [{"correct_count": 6, "measured_cases": 10, "n_cases": 12}]
+            ),
+            (6, 10),
+        )
+        self.assertEqual(
+            _headline_counts(
+                [{"correct_count": 0, "measured_cases": 0, "n_cases": 12}]
+            ),
+            (0, 0),
+        )
+
+
 class PolicyValidationTests(unittest.TestCase):
     def test_a_metric_rule_without_a_threshold_is_rejected(self) -> None:
         policy = _policy()

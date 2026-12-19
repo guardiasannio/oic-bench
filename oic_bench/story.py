@@ -300,23 +300,25 @@ a { color: var(--accent); }
     rows.sort(function (a, b) { return (b[metric] || 0) - (a[metric] || 0); });
     rows.forEach(function (run) {
       var value = run[metric];
-      var n = run.n_cases || 1;
+      var n = run.measured_cases != null ? run.measured_cases : (run.n_cases || 0);
+      var correct = run.correct_count != null ? run.correct_count : Math.round((value || 0) * n);
       var row = document.createElement("div");
       row.className = "bar-row";
       row.innerHTML = "<div class='bar-label'>" + run.context + "</div><div class='track'><div class='fill' style='width:" +
         (value == null ? 0 : value * 100) + "%'></div></div><div class='value'>" +
-        (value == null ? "not measured" : (value * n).toFixed(0) + "/" + n) + "</div>";
+        (value == null || n === 0 ? "not measured" : correct + "/" + n) + "</div>";
       host.appendChild(row);
     });
     var base = DATA.runs.filter(function (run) { return run.baseline && run.topology === "always_escalate"; })[0];
     if (base) {
       var value = base[metric];
-      var n = base.n_cases || 1;
+      var n = base.measured_cases != null ? base.measured_cases : (base.n_cases || 0);
+      var correct = base.correct_count != null ? base.correct_count : Math.round((value || 0) * n);
       var row = document.createElement("div");
       row.className = "bar-row";
       row.innerHTML = "<div class='bar-label'>always-escalate</div><div class='track'><div class='fill base' style='width:" +
         (value == null ? 0 : value * 100) + "%'></div></div><div class='value'>" +
-        (value == null ? "not measured" : (value * n).toFixed(0) + "/" + n) + "</div>";
+        (value == null || n === 0 ? "not measured" : correct + "/" + n) + "</div>";
       host.appendChild(row);
     }
   }

@@ -3,8 +3,10 @@ from __future__ import annotations
 import unittest
 
 from oic_bench.report import (
+    _advantage_table,
     _combination_html,
     _context_model_html,
+    _cost_table,
     _run_table,
     render_html,
 )
@@ -160,6 +162,33 @@ class ReportProviderErrorTests(unittest.TestCase):
         html = _combination_html(_summary([failed]))
         self.assertIn("failed (12 failed)", html)
         self.assertIn("not measured", html)
+
+
+class ReportFloorTests(unittest.TestCase):
+    def test_a_policy_without_a_no_action_does_not_use_the_escalation_floor(self) -> None:
+        summary = _summary([_entry("m", phase="ws2", correct=0.7)])
+        summary["policy"] = {
+            "actions": ["substitute", "reject", "escalate"],
+            "escalation_action": "escalate",
+            "default_decision": "escalate",
+        }
+        html = _advantage_table(summary)
+        self.assertIn("not declared floor", html)
+        self.assertIn("not measured", html)
+
+    def test_a_declared_no_action_is_the_floor(self) -> None:
+        summary = _summary([_entry("m", phase="ws2", correct=0.7)])
+        html = _advantage_table(summary)
+        self.assertIn("always_no_intervention floor", html)
+
+    def test_a_run_with_no_measured_case_renders_not_measured(self) -> None:
+        entry = _entry("m", correct=0.0, correct_count=0)
+        entry["measured_cases"] = 0
+        entry["tokens_in_mean"] = 0
+        entry["tokens_out_mean"] = 0
+        html = _cost_table([entry])
+        self.assertIn("not measured", html)
+        self.assertNotIn("0 / 0", html)
 
 
 class ReportContextTableTests(unittest.TestCase):

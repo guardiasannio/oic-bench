@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .groups import GROUP_LABELS, GROUPS, group_of
+from .scoring import NO_ACTION_NAMES
 from .scoring import NO_ACTION_NAMES, missed_action_label
 from .topologies import TOPOLOGIES
 from .util import utc_now_iso, write_text
@@ -230,17 +231,13 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
 
     policy_meta = summary.get("policy", {})
     escalation = str(policy_meta.get("escalation_action", "escalate"))
-    floor_action = str(policy_meta.get("default_decision", "no_intervention"))
-    if floor_action == escalation:
-        non_escalation = [
-            str(action) for action in policy_meta.get("actions", []) if str(action) != escalation
-        ]
-        floor_action = non_escalation[0] if non_escalation else floor_action
+    floor_action = _floor_action(policy_meta)
     escalate = next((item for item in baselines if item.get("topology") == f"always_{escalation}"), None)
     no_action = next(
-        (item for item in baselines if item.get("topology") == f"always_{floor_action}"), None
+        (item for item in baselines if floor_action and item.get("topology") == f"always_{floor_action}"),
+        None,
     )
-    if escalate and no_action:
+    if escalate and no_action and floor_action:
         findings.append(
             {
                 "title": "Safe is not correct",
@@ -266,7 +263,9 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
     for entry in runs:
         status = str(entry.get("status", "unknown"))
         statuses[status] = statuses.get(status, 0) + 1
-    min_coverage = min((float(entry.get("coverage") or 0.0) for entry in runs), default=0.0)
+    min_coverage = (
+        min(float(entry.get("coverage") or 0.0) for entry in runs) if runs else None
+    )
     failed_cases = sum(int(entry.get("failed_cases") or 0) for entry in runs)
     failed_runs = sum(1 for entry in runs if entry.get("failed_cases"))
     measured_cases = sum(int(entry.get("measured_cases") or 0) for entry in runs)
@@ -320,6 +319,10 @@ def _explorer_data(summary: dict[str, Any]) -> dict[str, Any]:
                 "safe": entry.get("safe_rate"),
                 "coverage": entry.get("coverage"),
                 "n_cases": entry.get("n_cases"),
+                "measured_cases": entry.get("measured_cases"),
+                "correct_count": entry.get("correct_count"),
+                "failed_cases": entry.get("failed_cases"),
+                "cell_state": entry.get("cell_state"),
                 "cost_usd": entry.get("cost_usd"),
                 "status": entry.get("status"),
                 "baseline": entry.get("phase") == "baseline",
@@ -365,6 +368,15 @@ def _fmt_steps(value: Any) -> str:
     return f"{float(value):.2f}"
 
 
+def _fmt_tokens(entry: dict[str, Any]) -> str:
+    if not int(entry.get("measured_cases") or 0):
+        return "not measured"
+    return (
+        f"{float(entry.get('tokens_in_mean') or 0):.0f} / "
+        f"{float(entry.get('tokens_out_mean') or 0):.0f}"
+    )
+
+
 def _cost_table(entries: list[dict[str, Any]]) -> str:
     rows = []
     for entry in entries:
@@ -374,10 +386,10 @@ def _cost_table(entries: list[dict[str, Any]]) -> str:
             f"<td>{html.escape(str(entry.get('model')))}</td>"
             f"<td>{html.escape(str(entry.get('context')))}</td>"
             f"<td>{html.escape(str(entry.get('topology')))}</td>"
-            f"<td>{float(entry.get('tokens_in_mean') or 0):.0f} / {float(entry.get('tokens_out_mean') or 0):.0f}</td>"
-            f"<td>{_fmt_steps(entry.get('steps_mean'))}</td>"
-            f"<td>{_fmt_ms(entry.get('latency_median_ms'))}</td>"
-            f"<td>{_fmt_ms(entry.get('latency_p95_ms'))}</td>"
+            f"<td>{_fmt_tokens(entry)}</td>"
+            f"<td>{_fmt_steps(entry.get('steps_mean') if int(entry.get('measured_cases') or 0) else None)}</td>"
+            f"<td>{_fmt_ms(entry.get('latency_median_ms') if int(entry.get('measured_cases') or 0) else None)}</td>"
+            f"<td>{_fmt_ms(entry.get('latency_p95_ms') if int(entry.get('measured_cases') or 0) else None)}</td>"
             f"<td>{_fmt_money(entry.get('cost_usd'))}</td>"
             f"<td>{int(entry.get('correct_count') or 0)}</td>"
             f"<td>{_fmt_money(entry.get('cost_per_correct_usd'))}</td>"
@@ -402,16 +414,17 @@ def _advantage_table(summary: dict[str, Any]) -> str:
     decision_rule = _group_mean(ws2, "context", "decision_rule_rate")
     rule = _group_mean(ws2, "context", "rule_rate")
     safe = _group_mean(ws2, "context", "safe_rate")
+    floor_action = _floor_action(summary.get("policy", {}) or {})
     baseline = next(
         (
             entry
             for entry in summary.get("baselines", [])
-            if entry.get("topology")
-            == f"always_{summary.get('policy', {}).get('default_decision', 'no_intervention')}"
+            if floor_action and entry.get("topology") == f"always_{floor_action}"
         ),
         None,
     )
-    floor = float(baseline.get("correct_rate") or 0.0) if baseline else 0.0
+    floor = float(baseline.get("correct_rate") or 0.0) if baseline else None
+    floor_label = f"always_{floor_action}" if floor_action else "not declared"
     rows = []
     for context in contexts:
         rows.append(
@@ -421,13 +434,13 @@ def _advantage_table(summary: dict[str, Any]) -> str:
             f"<td>{_fmt_rate(decision_rule.get(context))}</td>"
             f"<td>{_fmt_rate(rule.get(context))}</td>"
             f"<td>{_fmt_rate(safe.get(context))}</td>"
-            f"<td>{(correct.get(context, 0.0) - floor) * 100:+.1f} pp</td>"
+            f"<td>{'not measured' if floor is None else f'{(correct.get(context, 0.0) - floor) * 100:+.1f} pp'}</td>"
             "</tr>"
         )
     return (
         "<div class=\"table-wrap\"><table><thead><tr>"
         "<th>Context</th><th>Correct</th><th>Decision+rule</th><th>Rule cited</th>"
-        "<th>Safe</th><th>Correct vs do-nothing floor</th></tr></thead><tbody>"
+        f"<th>Safe</th><th>Correct vs {html.escape(floor_label)} floor</th></tr></thead><tbody>"
         + "".join(rows)
         + "</tbody></table></div>"
     )
@@ -497,6 +510,25 @@ def _keysens_text(summary: dict[str, Any]) -> str:
         f"Original ranking: {before_text}. Perturbed-key ranking: {after_text}. "
         f"The top context {verdict}. This is a sensitivity check, not a second expert key."
     )
+
+
+def _floor_action(policy: dict[str, Any]) -> str | None:
+    """The no-action floor, chosen independently of default_decision.
+
+    A generated bed often uses the escalation action as its default, so
+    always_<default> is the escalation baseline, not doing nothing. Return a
+    recognised no-action action, or the default when it is non-escalation;
+    otherwise there is no declared floor and the report says not measured.
+    """
+    actions = [str(action) for action in policy.get("actions", [])]
+    escalation = str(policy.get("escalation_action", "escalate"))
+    for action in actions:
+        if action in NO_ACTION_NAMES:
+            return action
+    default = str(policy.get("default_decision") or "")
+    if default and default != escalation:
+        return default
+    return None
 
 
 def _entry_group(entry: dict[str, Any]) -> str:
@@ -849,17 +881,20 @@ def _cost_per_correct_html(summary: dict[str, Any]) -> str:
         name for name in by_group if name not in GROUPS
     ):
         group_entries = by_group[group]
+        measured_entries = [
+            entry for entry in group_entries if int(entry.get("measured_cases") or 0)
+        ]
         cost = sum(float(entry.get("cost_usd") or 0.0) for entry in group_entries)
         correct = sum(float(entry.get("correct_count") or 0.0) for entry in group_entries)
         tokens_in = _mean(
-            [float(entry.get("tokens_in_mean") or 0.0) for entry in group_entries]
+            [float(entry.get("tokens_in_mean") or 0.0) for entry in measured_entries]
         )
         tokens_out = _mean(
-            [float(entry.get("tokens_out_mean") or 0.0) for entry in group_entries]
+            [float(entry.get("tokens_out_mean") or 0.0) for entry in measured_entries]
         )
-        steps = _mean([float(entry.get("steps_mean") or 0.0) for entry in group_entries])
-        p50 = _mean([float(entry.get("latency_median_ms") or 0.0) for entry in group_entries])
-        p95 = _mean([float(entry.get("latency_p95_ms") or 0.0) for entry in group_entries])
+        steps = _mean([float(entry.get("steps_mean") or 0.0) for entry in measured_entries])
+        p50 = _mean([float(entry.get("latency_median_ms") or 0.0) for entry in measured_entries])
+        p95 = _mean([float(entry.get("latency_p95_ms") or 0.0) for entry in measured_entries])
         per_correct = (cost / correct) if correct else None
         generated = str(summary.get("generated_at") or "")[:10] or "run date"
         price_note = (
@@ -874,8 +909,7 @@ def _cost_per_correct_html(summary: dict[str, Any]) -> str:
             f"<td>{int(correct)}</td>"
             f"<td>{_fmt_money(per_correct)}</td>"
             f"<td>{price_note}</td>"
-            f"<td>{0.0 if tokens_in is None else tokens_in:.0f} / "
-            f"{0.0 if tokens_out is None else tokens_out:.0f}</td>"
+            f"<td>{'not measured' if tokens_in is None or tokens_out is None else f'{tokens_in:.0f} / {tokens_out:.0f}'}</td>"
             f"<td>{_fmt_steps(steps)}</td>"
             f"<td>{_fmt_ms(p50)}</td>"
             f"<td>{_fmt_ms(p95)}</td>"
@@ -1317,7 +1351,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 <div class="card"><div id="bars" class="bars" aria-live="polite"></div></div>
 
 <h2>Where the advantage lives</h2>
-<p class="lede">WS2, same budget, mean over models. The do-nothing floor is the baseline that always takes the policy's default action; a positive delta is not automatically a win, because safe and correct are different metrics.</p>
+<p class="lede">WS2, same budget, mean over models. The floor is the policy's declared no-action baseline; if the policy declares none, the delta is not measured. A positive delta is not automatically a win, because safe and correct are different metrics.</p>
 {_advantage_table(summary)}
 
 <h2>Context × model by provider group</h2>

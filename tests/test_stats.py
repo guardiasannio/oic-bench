@@ -52,6 +52,16 @@ class McNemarTests(unittest.TestCase):
         self.assertIn("direction", result["warning"])
         self.assertIn("pre-registered N", result["warning"])
 
+    def test_newcombe_interval_agrees_with_the_exact_test_at_three_discordant_pairs(self) -> None:
+        a = [{"case_id": f"c{i}", "correct": 1} for i in range(9)]
+        a += [{"case_id": f"c{i}", "correct": 0} for i in range(9, 12)]
+        b = [{"case_id": f"c{i}", "correct": 1} for i in range(12)]
+        result = paired_discordance(a, b)
+        self.assertAlmostEqual(result["p_value"], 0.25)
+        self.assertLess(result["ci_low"], 0.0)
+        self.assertGreater(result["ci_high"], 0.0)
+        self.assertEqual(result["ci_method"], "Newcombe 95% interval for a paired difference")
+
     def test_fifty_paired_cases_are_not_flagged_underpowered(self) -> None:
         a = [{"case_id": f"c{i}", "correct": 1} for i in range(50)]
         b = [{"case_id": f"c{i}", "correct": 0} for i in range(50)]

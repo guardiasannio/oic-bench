@@ -174,7 +174,14 @@ def gold_action_coverage(
             ordinary = sum(
                 1
                 for case in cases
-                if not (case.get("adversarial") or case.get("hypothetical"))
+                if not (
+                    [
+                        str(kind)
+                        for kind in (case.get("adversarial") or [])
+                        if str(kind) not in {"", "none"}
+                    ]
+                    or case.get("hypothetical")
+                )
             )
             scarce = max(1, len(required) - 1)
             minimum = 2 if ordinary >= 2 * scarce else 1

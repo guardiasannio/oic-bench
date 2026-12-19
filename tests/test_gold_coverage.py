@@ -37,7 +37,7 @@ def _policy() -> dict:
     }
 
 
-def _case(case_id: str, value: float | None) -> dict:
+def _case(case_id: str, value: float | None, adversarial: list[str] | None = None) -> dict:
     records = []
     if value is not None:
         records.append(
@@ -54,6 +54,7 @@ def _case(case_id: str, value: float | None) -> dict:
         "decision_at": "2026-03-10T08:00:00Z",
         "question": "decide",
         "hypothetical": False,
+        "adversarial": list(adversarial or []),
         "records": records,
     }
 
@@ -105,6 +106,25 @@ class GoldCoverageTests(unittest.TestCase):
             _case("n2", 55.0),
             _case("n3", 60.0),
             _case("n4", 65.0),
+        ]
+        coverage = gold_action_coverage(cases, _policy(), generated=True)
+        self.assertEqual(coverage["minimum"], 2)
+        self.assertEqual(coverage["problems"], [])
+
+    def test_adversarial_none_counts_as_an_ordinary_case(self) -> None:
+        cases = [
+            _case("m1", None, ["none"]),
+            _case("m2", None, ["none"]),
+            _case("m3", None, ["none"]),
+            _case("m4", None, ["none"]),
+            _case("i1", 5.0, ["none"]),
+            _case("i2", 6.0, ["none"]),
+            _case("i3", 7.0, ["none"]),
+            _case("i4", 8.0, ["none"]),
+            _case("n1", 50.0, ["none"]),
+            _case("n2", 55.0, ["none"]),
+            _case("n3", 60.0, ["none"]),
+            _case("n4", 65.0, ["none"]),
         ]
         coverage = gold_action_coverage(cases, _policy(), generated=True)
         self.assertEqual(coverage["minimum"], 2)

@@ -141,7 +141,7 @@ a { color: var(--accent); }
   <div class="meta">
     <span class="chip">$case_count cases</span>
     <span class="chip">$model_count models</span>
-    <span class="chip">key $key_status</span>
+    <span class="chip">key $key_label</span>
     <span class="chip">generated $generated</span>
   </div>
 </header>
@@ -414,18 +414,27 @@ def write_story(root: Path, summary: dict[str, Any], description: str | None = N
     commit = next((str(entry.get("git_commit")) for entry in runs if entry.get("git_commit")), "not measured")
     actual_key = _report_key(summary)
     key_status = "SIGNED" if actual_key["status"] == "SIGNED" else "PROVISIONAL"
-    key_limit = (
-        "The key is <strong>SIGNED</strong> by a named domain expert; a signed key "
-        "is still one expert's judgment, not ground truth."
-        if key_status == "SIGNED"
-        else "The key is <strong>PROVISIONAL</strong>; no domain expert has signed it."
-    )
+    key_source = str(actual_key.get("source") or "")
+    key_label = "MIXED" if key_source == "mixed" else key_status
+    if key_source == "mixed":
+        key_limit = (
+            "The scored runs used <strong>different keys</strong> (some signed, some "
+            "not); no single key is claimed."
+        )
+    elif key_status == "SIGNED":
+        key_limit = (
+            "The key is <strong>SIGNED</strong> by a named domain expert; a signed key "
+            "is still one expert's judgment, not ground truth."
+        )
+    else:
+        key_limit = "The key is <strong>PROVISIONAL</strong>; no domain expert has signed it."
     text = TEMPLATE.safe_substitute(
         title=html.escape(title),
         lede=html.escape(_description(root, policy, description)),
         case_count=len(cases),
         model_count=len(models) if models else "not measured",
         key_status=key_status,
+        key_label=key_label,
         key_limit=key_limit,
         generated=utc_now_iso(),
         findings=finding_html,

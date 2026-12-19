@@ -148,7 +148,81 @@ def validate_case(
     return problems
 
 
-def validate_bed(data_dir: Path | str) -> dict[str, Any]:
+def gold_action_coverage(
+    cases: list[dict[str, Any]],
+    policy: dict[str, Any],
+    *,
+    generated: bool | None = None,
+    minimum: int | None = None,
+) -> dict[str, Any]:
+    """Count gold decisions per action and name the actions the bed never asks for.
+
+    A bed that never uses an action as a gold answer cannot measure it: a model
+    that picks that action is always wrong, and the report cannot say whether
+    the action was needed. Generated beds target two cases per action when the
+    non-trap cases can supply them; smaller beds and hand-authored beds require
+    one. A policy may declare an action ``unsupported_actions``; it is then not
+    required, but it must not appear as a gold decision either.
+    """
+    actions = [str(action) for action in policy.get("actions", [])]
+    unsupported = {str(action) for action in policy.get("unsupported_actions", []) or []}
+    required = [action for action in actions if action not in unsupported]
+    if generated is None:
+        generated = bool(policy.get("generation_note") or policy.get("generated_by"))
+    if minimum is None:
+        if generated:
+            ordinary = sum(
+                1
+                for case in cases
+                if not (case.get("adversarial") or case.get("hypothetical"))
+            )
+            scarce = max(1, len(required) - 1)
+            minimum = 2 if ordinary >= 2 * scarce else 1
+        else:
+            minimum = 1
+    counts = {action: 0 for action in actions}
+    try:
+        key = answer_key(cases, policy)["cases"]
+    except Exception:  # noqa: BLE001 - a malformed policy is reported elsewhere
+        return {
+            "minimum": minimum,
+            "generated": generated,
+            "counts": counts,
+            "required": required,
+            "unsupported": sorted(unsupported),
+            "problems": ["gold coverage could not be computed: the policy is not valid"],
+        }
+    for entry in key.values():
+        decision = str(entry.get("decision"))
+        counts[decision] = counts.get(decision, 0) + 1
+    problems: list[str] = []
+    for action in sorted(unsupported):
+        if counts.get(action, 0):
+            problems.append(
+                f"unsupported action {action!r} appears as a gold decision "
+                f"{counts[action]} time(s)"
+            )
+    for action in required:
+        count = counts.get(action, 0)
+        if count < minimum:
+            problems.append(
+                f"gold decisions do not cover {action!r}: {count} case(s); "
+                f"every required action needs at least {minimum}. "
+                f"Distribution: {counts}"
+            )
+    return {
+        "minimum": minimum,
+        "generated": generated,
+        "counts": counts,
+        "required": required,
+        "unsupported": sorted(unsupported),
+        "problems": problems,
+    }
+
+
+def validate_bed(
+    data_dir: Path | str, *, check_gold_coverage: bool = True
+) -> dict[str, Any]:
     policy = load_policy(data_dir)
     cases = load_cases(data_dir)
     problems: list[str] = []
@@ -169,13 +243,20 @@ def validate_bed(data_dir: Path | str) -> dict[str, Any]:
     rule_ids = [rule.get("id") for rule in policy.get("rules", [])]
     if len(rule_ids) != len(set(rule_ids)):
         problems.append("policy rule ids are not unique")
-    problems.extend(validate_policy(policy))
+    policy_problems = validate_policy(policy)
+    problems.extend(policy_problems)
+    coverage = gold_action_coverage(
+        cases, policy, generated=None if not policy_problems else False
+    )
+    if check_gold_coverage and not policy_problems:
+        problems.extend(coverage["problems"])
     return {
         "ok": not problems,
         "problems": problems,
         "case_count": len(cases),
         "adversarial_types": sorted(seen_types),
         "policy_version": policy.get("version", "unknown"),
+        "gold_coverage": coverage,
     }
 
 

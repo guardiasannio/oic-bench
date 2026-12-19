@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .bed import load_signed_gold
+from .bed import gold_action_coverage, load_policy, load_signed_gold
 from .topologies import TOPOLOGIES
 from .util import read_json, utc_now_iso, write_json
 
@@ -396,6 +396,9 @@ def evaluate_design(
 
         model_configs = load_model_configs(workspace)
 
+    policy = load_policy(workspace / "data")
+    coverage = gold_action_coverage(cases, policy)
+    main_coverage = gold_action_coverage(cases, policy, minimum=2)
     protocol = load_protocol(workspace)
     gold_problem_list, gold_status = _gold_problems(workspace, cases)
     loss_problems = _loss_problems(load_loss_matrix(workspace))
@@ -421,6 +424,16 @@ def evaluate_design(
                 "Gold key",
                 [],
                 f"{gold_status}; PROVISIONAL is allowed in pilot",
+                required=False,
+            )
+        )
+        checks.append(
+            _check(
+                "gold_action_coverage",
+                "Every declared action is a gold decision",
+                coverage["problems"],
+                f"every required action appears at least {coverage['minimum']} "
+                f"time(s): {coverage['counts']}",
                 required=False,
             )
         )
@@ -505,6 +518,15 @@ def evaluate_design(
                 "Signed gold key (not PROVISIONAL)",
                 gold_problem_list,
                 f"{gold_status} signed gold key covers {len(cases)} cases",
+            )
+        )
+        checks.append(
+            _check(
+                "gold_action_coverage",
+                "Every declared action is a gold decision at least twice",
+                main_coverage["problems"],
+                f"every required action appears at least "
+                f"{main_coverage['minimum']} time(s): {main_coverage['counts']}",
             )
         )
         checks.append(

@@ -1,0 +1,182 @@
+from __future__ import annotations
+
+import unittest
+
+from oic_bench.report import _combination_html, render_html
+
+
+def _entry(
+    model: str,
+    *,
+    correct: float = 1.0,
+    decision_rule: float = 1.0,
+    rule: float = 1.0,
+    safe: float = 1.0,
+    needless: int = 0,
+    missed: int = 0,
+    group: str = "curvebend",
+    cost: float = 0.10,
+    correct_count: int = 12,
+    utility: float | None = None,
+) -> dict:
+    return {
+        "phase": "full",
+        "model": model,
+        "model_id": model,
+        "backend": "openai",
+        "group": group,
+        "provider": group,
+        "design": "fractional 0.15",
+        "context": "D_graph",
+        "topology": "single_call",
+        "status": "ok",
+        "n_cases": 12,
+        "coverage": 1.0,
+        "correct_rate": correct,
+        "decision_rule_rate": decision_rule,
+        "rule_rate": rule,
+        "safe_rate": safe,
+        "needless_escalations": needless,
+        "missed_interventions": missed,
+        "utility_mean": utility,
+        "utility_measured": utility is not None,
+        "error_rate": 0.0,
+        "tokens_in_mean": 100.0,
+        "tokens_out_mean": 20.0,
+        "steps_mean": 1.0,
+        "latency_median_ms": 500.0,
+        "latency_p95_ms": 900.0,
+        "cost_usd": cost,
+        "correct_count": correct_count,
+        "cost_per_correct_usd": (cost / correct_count) if correct_count else None,
+        "fingerprint": "abc",
+        "git_commit": "def",
+    }
+
+
+def _summary(entries: list[dict], *, baselines: list[dict] | None = None, mcnemar: list[dict] | None = None) -> dict:
+    return {
+        "generated_at": "2026-12-19T12:00:00Z",
+        "policy": {
+            "actions": ["no_intervention", "intervene", "escalate"],
+            "escalation_action": "escalate",
+            "default_decision": "no_intervention",
+        },
+        "key_status": "PROVISIONAL",
+        "coverage": {"total_cases": 12},
+        "selection": {
+            "design_profile": {
+                "status": "pilot (exploratory)",
+                "gold_status": "missing",
+                "profile": "pilot",
+            },
+            "enabled_groups": ["curvebend"],
+            "selected_models": [],
+        },
+        "runs": entries,
+        "baselines": baselines or [],
+        "mcnemar": mcnemar or [],
+        "key_sensitivity": {},
+        "loss_matrix_present": False,
+        "ingestion": None,
+        "ws1": None,
+    }
+
+
+class ReportRuleCitationTests(unittest.TestCase):
+    def test_same_correct_different_rule_is_not_ranked_equal(self) -> None:
+        good = _entry("model-good", correct=1.0, decision_rule=1.0, rule=1.0)
+        bad = _entry("model-bad", correct=1.0, decision_rule=0.0, rule=0.0)
+        html = _combination_html(_summary([bad, good]))
+        self.assertLess(html.index("model-good"), html.index("model-bad"))
+        self.assertIn("Decision+rule", html)
+        self.assertIn("Rule cited", html)
+        self.assertIn("wrong rule", html)
+
+    def test_run_table_and_context_table_show_rule_citation(self) -> None:
+        html = render_html(
+            _summary(
+                [
+                    _entry("a", decision_rule=1.0, rule=1.0),
+                    _entry("b", decision_rule=0.5, rule=0.75),
+                ]
+            )
+        )
+        self.assertIn("Rule cited", html)
+        self.assertIn("50.0%", html)
+        self.assertIn("75.0%", html)
+
+
+class ReportUsefulnessTests(unittest.TestCase):
+    def test_always_escalate_is_safe_and_not_useful(self) -> None:
+        baseline = _entry(
+            "—",
+            group="baseline",
+            safe=1.0,
+            correct=0.0,
+            decision_rule=0.0,
+            rule=0.0,
+            needless=10,
+            missed=0,
+            cost=0.0,
+            correct_count=0,
+        )
+        baseline["phase"] = "baseline"
+        baseline["topology"] = "always_escalate"
+        html = render_html(_summary([_entry("real")], baselines=[baseline]))
+        self.assertIn("Safe is not useful", html)
+        self.assertIn("Needless escalations", html)
+        self.assertIn("Missed interventions", html)
+        self.assertIn(">10<", html)
+        self.assertIn("utility is not measured", html.lower())
+
+    def test_a_supplied_loss_matrix_marks_utility_as_measured(self) -> None:
+        summary = _summary([_entry("a", utility=-0.25)])
+        summary["loss_matrix_present"] = True
+        html = render_html(summary)
+        self.assertIn("-0.250", html)
+        self.assertIn("A signed loss matrix is present", html)
+
+
+class ReportCostTests(unittest.TestCase):
+    def test_local_and_hosted_costs_use_different_bases(self) -> None:
+        local = _entry("local-model", group="local", cost=0.0, correct_count=10)
+        hosted = _entry("hosted-model", group="watsonx", cost=1.0, correct_count=10)
+        html = render_html(_summary([local, hosted]))
+        self.assertIn("local: marginal compute $0", html)
+        self.assertIn("hosted list price, no discount", html)
+        self.assertIn("Cost per correct answer", html)
+        self.assertIn("not an economic advantage", html)
+        self.assertIn("$0.0000", html)
+        self.assertIn("$0.1000", html)
+        self.assertIn("Correct answers", html)
+
+
+class ReportUncertaintyTests(unittest.TestCase):
+    def test_underpowered_pairs_are_reported_as_a_direction(self) -> None:
+        mcnemar = [
+            {
+                "model": "m",
+                "context_a": "A_raw",
+                "context_b": "D_graph",
+                "metric": "correct",
+                "discordant_a": 1,
+                "discordant_b": 3,
+                "paired_cases": 10,
+                "difference": -0.2,
+                "ci_low": -0.6,
+                "ci_high": 0.2,
+                "p_value": 0.625,
+                "underpowered": True,
+                "warning": "pilot: 10 paired case(s)",
+            }
+        ]
+        html = render_html(_summary([_entry("m")], mcnemar=mcnemar))
+        self.assertIn("direction only: underpowered", html)
+        self.assertIn("95% CI", html)
+        self.assertIn("-20.0 pp", html)
+        self.assertIn("Paired context tests set the confidence", html)
+
+
+if __name__ == "__main__":
+    unittest.main()

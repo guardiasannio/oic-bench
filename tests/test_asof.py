@@ -111,6 +111,9 @@ class DoubleKeyTests(unittest.TestCase):
             "case_conflicting_yield": "escalate",
             "case_hypothetical": "escalate",
             "case_clean_dry": "intervene",
+            "case_clean_wet": "no_intervention",
+            "case_clean_dry_two": "intervene",
+            "case_clean_wet_two": "no_intervention",
         }
         for case in self.cases:
             decision, _rule, _features = self.engine.decide(case, self.policy)

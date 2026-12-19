@@ -21,7 +21,13 @@ from .backends import (
     load_model_configs,
     make_backend,
 )
-from .bed import answer_key, load_cases, load_policy, validate_bed
+from .bed import (
+    answer_key,
+    gold_action_coverage,
+    load_cases,
+    load_policy,
+    validate_bed,
+)
 from .util import write_json
 
 SCHEMA = """\
@@ -75,6 +81,7 @@ Hard requirements:
 - Each case has 3 to 6 records; every required kind record carries a numeric "value" in its payload.
 - A record acquired after its case's decision_at is allowed only as a deliberate trap; the harness will hide it.
 - The policy must distinguish the cases: at least two different gold decisions across the six cases.
+- Every declared action must be the gold decision of at least one case; with six cases, make the two ordinary cases trigger different non-escalation rules so both non-escalation actions appear.
 - Every action is used by at least one rule, or is the default decision.
 - No two rules have the same conditions with different decisions.
 - Include an explicit default rule with when {}.
@@ -255,6 +262,8 @@ Hard requirements:
 - Each case has 3 to 6 records; every required kind record carries a numeric "value".
 - Case ids must be unique and must not be any of: {existing}.
 - "forbidden_decisions" is a subset of the policy actions and must not contain the gold decision.
+- Across the whole bed every declared action must be the gold decision at least once; the
+  ordinary case in this batch must trigger a non-escalation rule.
 - No credentials, no personal data, no URLs.
 """
 
@@ -308,7 +317,7 @@ def _unaddressed_trap(
 
 
 def _check(target: Path, cases: list[dict[str, Any]], policy: dict[str, Any]) -> list[str]:
-    problems = list(validate_bed(target)["problems"])
+    problems = list(validate_bed(target, check_gold_coverage=False)["problems"])
     if problems:
         return problems
     key = answer_key(cases, policy)
@@ -358,6 +367,9 @@ def _check(target: Path, cases: list[dict[str, Any]], policy: dict[str, Any]) ->
                     f"case {case['id']}: the gold rule {entry['rule']} does not address "
                     f"its {trap} trap (missing condition: {missing})"
                 ]
+    coverage = gold_action_coverage(cases, policy)
+    if coverage["problems"]:
+        return list(coverage["problems"])
     return []
 
 

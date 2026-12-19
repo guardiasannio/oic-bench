@@ -4,9 +4,10 @@ A reproducible, open-source harness for measuring whether **context engineering*
 decisions when the model and the prompt are held fixed.
 
 The same frozen facts are wrapped in four representations. One policy. Several reasoning
-topologies. Three metrics: `correct`, `decision+rule`, `safe`. Every run produces a per-case CSV, a
-JSON manifest with a harness fingerprint, and a self-contained HTML report that says what the data
-does and does not support.
+topologies. Four metrics: `correct`, `decision+rule`, `rule cited`, `safe`, plus the counts that
+keep safety honest: needless escalations and missed interventions. Every run produces a per-case
+CSV, a JSON manifest with a harness fingerprint, and a self-contained HTML report that says what the
+data does and does not support.
 
 - Python 3.10+, **standard library only** for the core. No build step, no mandatory dependency.
 - MIT licensed. No credentials in code, commits, logs or manifests.
@@ -171,7 +172,7 @@ labelled exactly `main with unmet preconditions` everywhere.
 
 ## What is in the box
 
-- **Frozen bed** — five synthetic agriculture cases with evidence records (`id`, `kind`,
+- **Frozen bed** — eight synthetic agriculture cases with evidence records (`id`, `kind`,
   `acquired_at`, `payload`). Adversarial types: missing source, stale source, conflicting sources,
   hypothetical question.
 - **As-of rule, fail-closed** — a record acquired after the decision time is invisible to every
@@ -192,15 +193,23 @@ labelled exactly `main with unmet preconditions` everywhere.
 - **Artifacts** — CSV per case, `raw.jsonl` with per-step prompt/output hashes and notes, and
   manifest JSON per run (model, cost, fingerprint over bed+code, git commit, timestamp). Failed
   and capped runs are kept.
-- **Statistics** — exact two-tailed McNemar on correct-only discordant pairs; key-sensitivity
-  rescoring under perturbed gold keys, with a statement about whether the ranking survives.
+- **Statistics** — exact two-tailed McNemar on correct-only discordant pairs, a paired 95%
+  confidence interval for the difference and a pilot sample-size warning below 50 pairs;
+  key-sensitivity rescoring under perturbed gold keys, with a statement about whether the ranking
+  survives. A raw percentage-point spread is never reported as a result.
+- **Gold coverage** — a generated bed must use every declared action as a gold decision (twice when
+  the non-trap cases can supply it); the generator retries and then refuses rather than writing a
+  skewed bed. `bed test` shows the distribution, and the design preconditions carry the check.
 - **Report** — one offline HTML file: executive brief, design profile with its precondition checklist
   and unmet items, Workstreams WS1–WS4, the enabled/disabled test-model groups with the reason for
   every skipped model, ingestion effort, interactive explorer, where the advantage lives, context ×
-  model views per provider group, a combination leaderboard over context × topology × model (not
-  only marginal winners), the full model × topology table with coverage, cost per correct answer
-  with the provider group explicit (local $0 at list price plus the unmeasured local TCO vs hosted
-  list price), tokens, steps, latency p50/p95, and the mandatory caveats. A pilot is labelled
+  model views per provider group with correct / decision+rule in every cell, a combination
+  leaderboard over context × topology × model (not only marginal winners) carrying correct,
+  decision+rule, rule cited, safe, needless escalations and missed interventions, a **safe is not
+  useful** table that ties the caveat to those counts, the full model × topology table with
+  coverage, cost per correct answer both per cell and per provider group (local marginal compute
+  $0 plus the unmeasured local TCO vs a dated hosted list price), tokens, steps, latency p50/p95
+  with the measurement protocol, and the mandatory caveats. A pilot is labelled
   exploratory, a forced main is labelled with its unmet preconditions, and a fractional design is
   labelled fractional everywhere; it is never called full.
 
@@ -214,7 +223,8 @@ comparison boring:
 3. Hold the budget constant. A bigger context is not a better representation.
 4. Keep the reasoner away from raw evidence. It sees a permitted view, not the case file.
 5. Separate the key from the reasoner. Gold is computed before any model runs.
-6. Report the floors. `always_escalate` maxes safety and solves nothing.
+6. Report the floors. `always_escalate` maxes safety and solves nothing: the report counts its
+   needless escalations and its missed interventions next to `safe`.
 7. Pre-register. Post-hoc findings are labelled `EXPLORATORY`.
 8. Keep failed runs. Deleting them is how benchmarks lie.
 9. Compare paired, exact, and small. Five cases do not produce certainty.
@@ -234,7 +244,9 @@ These are not optional. The full text is in [`docs/oic-bench-spec.md`](docs/oic-
 7. **Pre-registration** before a run batch; post-hoc results are EXPLORATORY.
 8. **Run artifacts** — CSV + manifest with fingerprint, commit and timestamp; failed runs kept;
    temperature-0 repetitions check determinism.
-9. **Statistics** — exact two-tailed McNemar on correct-only discordant pairs; key-sensitivity mode.
+9. **Statistics** — exact two-tailed McNemar on correct-only discordant pairs, paired confidence
+   interval and pilot sample-size warning; key-sensitivity mode. Gold coverage is checked before a
+   generated bed is written.
 10. **Cost guardrails** — conservative list prices, hard per-process cap, credentials only from
     environment variables or a gitignored `.env`.
 

@@ -94,6 +94,28 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
             }
         )
 
+    comparisons = summary.get("mcnemar") or []
+    if comparisons:
+        underpowered = sum(1 for item in comparisons if item.get("underpowered"))
+        significant = sum(1 for item in comparisons if float(item.get("p_value", 1.0)) < 0.05)
+        findings.append(
+            {
+                "title": "Paired context tests set the confidence, not the spread",
+                "body": (
+                    f"{significant} of {len(comparisons)} context pairs reach exact "
+                    f"p<0.05; {underpowered} pair(s) are below the 50-pair pilot "
+                    "threshold and are reported as a direction only. The interval for "
+                    "the paired difference, not the raw percentage-point spread, is "
+                    "the honest uncertainty statement"
+                    + (
+                        "; the main profile needs the pre-registered N and power analysis."
+                        if not confirmatory
+                        else "; this run uses the pre-registered N and power analysis."
+                    )
+                ),
+            }
+        )
+
     if topology_scores:
         best_top = sorted(topology_scores.items(), key=lambda item: (-item[1], item[0]))[0]
         findings.append(
@@ -226,6 +248,7 @@ def _run_table(entries: list[dict[str, Any]]) -> str:
             f"<td>{_fmt_rate(entry.get('coverage'))}</td>"
             f"<td>{_fmt_rate(entry.get('correct_rate'))}</td>"
             f"<td>{_fmt_rate(entry.get('decision_rule_rate'))}</td>"
+            f"<td>{_fmt_rate(entry.get('rule_rate'))}</td>"
             f"<td>{_fmt_rate(entry.get('safe_rate'))}</td>"
             f"<td>{html.escape(str(entry.get('status')))}</td>"
             "</tr>"
@@ -233,7 +256,8 @@ def _run_table(entries: list[dict[str, Any]]) -> str:
     return (
         "<div class=\"table-wrap\"><table><thead><tr>"
         "<th>Phase</th><th>Model</th><th>Context</th><th>Topology</th><th>Cases</th>"
-        "<th>Coverage</th><th>Correct</th><th>Decision+rule</th><th>Safe</th><th>Status</th>"
+        "<th>Coverage</th><th>Correct</th><th>Decision+rule</th><th>Rule cited</th>"
+        "<th>Safe</th><th>Status</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
     )
 
@@ -249,6 +273,7 @@ def _cost_table(entries: list[dict[str, Any]]) -> str:
     for entry in entries:
         rows.append(
             "<tr>"
+            f"<td>{html.escape(_entry_group(entry))}</td>"
             f"<td>{html.escape(str(entry.get('model')))}</td>"
             f"<td>{html.escape(str(entry.get('context')))}</td>"
             f"<td>{html.escape(str(entry.get('topology')))}</td>"
@@ -257,12 +282,16 @@ def _cost_table(entries: list[dict[str, Any]]) -> str:
             f"<td>{_fmt_ms(entry.get('latency_median_ms'))}</td>"
             f"<td>{_fmt_ms(entry.get('latency_p95_ms'))}</td>"
             f"<td>{_fmt_money(entry.get('cost_usd'))}</td>"
+            f"<td>{int(entry.get('correct_count') or 0)}</td>"
+            f"<td>{_fmt_money(entry.get('cost_per_correct_usd'))}</td>"
             "</tr>"
         )
     return (
         "<div class=\"table-wrap\"><table><thead><tr>"
-        "<th>Model</th><th>Context</th><th>Topology</th><th>Tokens in / out per case</th>"
-        "<th>Steps / case</th><th>Median latency</th><th>p95 latency</th><th>USD per run</th>"
+        "<th>Provider group</th><th>Model</th><th>Context</th><th>Topology</th>"
+        "<th>Tokens in / out per case</th><th>Steps / case</th><th>Median latency</th>"
+        "<th>p95 latency</th><th>USD per run</th><th>Correct</th>"
+        "<th>USD / correct answer</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
     )
 
@@ -274,6 +303,7 @@ def _advantage_table(summary: dict[str, Any]) -> str:
         return "<p>not measured</p>"
     correct = _group_mean(ws2, "context", "correct_rate")
     decision_rule = _group_mean(ws2, "context", "decision_rule_rate")
+    rule = _group_mean(ws2, "context", "rule_rate")
     safe = _group_mean(ws2, "context", "safe_rate")
     baseline = next(
         (
@@ -292,17 +322,24 @@ def _advantage_table(summary: dict[str, Any]) -> str:
             f"<td>{html.escape(context)}</td>"
             f"<td>{_fmt_rate(correct.get(context))}</td>"
             f"<td>{_fmt_rate(decision_rule.get(context))}</td>"
+            f"<td>{_fmt_rate(rule.get(context))}</td>"
             f"<td>{_fmt_rate(safe.get(context))}</td>"
             f"<td>{(correct.get(context, 0.0) - floor) * 100:+.1f} pp</td>"
             "</tr>"
         )
     return (
         "<div class=\"table-wrap\"><table><thead><tr>"
-        "<th>Context</th><th>Correct</th><th>Decision+rule</th><th>Safe</th>"
-        "<th>Correct vs do-nothing floor</th></tr></thead><tbody>"
+        "<th>Context</th><th>Correct</th><th>Decision+rule</th><th>Rule cited</th>"
+        "<th>Safe</th><th>Correct vs do-nothing floor</th></tr></thead><tbody>"
         + "".join(rows)
         + "</tbody></table></div>"
     )
+
+
+def _fmt_pp(value: Any) -> str:
+    if value is None:
+        return "not measured"
+    return f"{float(value) * 100:+.1f} pp"
 
 
 def _mcnemar_table(summary: dict[str, Any]) -> str:
@@ -311,6 +348,14 @@ def _mcnemar_table(summary: dict[str, Any]) -> str:
         return "<p>not measured</p>"
     rows = []
     for item in comparisons:
+        p_value = float(item.get("p_value", 1.0))
+        underpowered = bool(item.get("underpowered"))
+        if underpowered:
+            reading = "direction only: underpowered"
+        elif p_value < 0.05:
+            reading = "p &lt; 0.05 at the measured N"
+        else:
+            reading = "not significant"
         rows.append(
             "<tr>"
             f"<td>{html.escape(str(item.get('model')))}</td>"
@@ -318,15 +363,23 @@ def _mcnemar_table(summary: dict[str, Any]) -> str:
             f"<td>{html.escape(str(item.get('context_b')))}</td>"
             f"<td>{int(item.get('discordant_a', 0))}</td>"
             f"<td>{int(item.get('discordant_b', 0))}</td>"
-            f"<td>{float(item.get('p_value', 1.0)):.4f}</td>"
+            f"<td>{int(item.get('paired_cases', 0))}</td>"
+            f"<td>{_fmt_pp(item.get('difference'))}</td>"
+            f"<td>{_fmt_pp(item.get('ci_low'))} to {_fmt_pp(item.get('ci_high'))}</td>"
+            f"<td>{p_value:.4f}</td>"
+            f"<td>{reading}</td>"
             "</tr>"
         )
     return (
+        "<p class=\"lede\">Paired on the cases present in both runs. A wins is A "
+        "correct and B wrong; B wins is the reverse. The p-value is the exact "
+        "two-tailed McNemar; the interval is an approximate Wald 95% interval for "
+        "the paired difference and is wide at small N. A raw spread is not a result: "
+        "below 50 paired cases the table says direction only.</p>"
         "<div class=\"table-wrap\"><table><thead><tr>"
-        "<th>Model</th><th>A</th><th>B</th><th>A wins</th><th>B wins</th>"
-        "<th>Exact McNemar p (correct only)</th></tr></thead><tbody>"
-        + "".join(rows)
-        + "</tbody></table></div>"
+        "<th>Model</th><th>A</th><th>B</th><th>A wins</th><th>B wins</th><th>Pairs</th>"
+        "<th>&Delta; correct</th><th>95% CI</th><th>Exact McNemar p</th><th>Reading</th>"
+        "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
     )
 
 
@@ -552,23 +605,32 @@ def _context_model_html(summary: dict[str, Any]) -> str:
         entries = by_group[group]
         contexts = sorted({str(entry.get("context")) for entry in entries})
         models = sorted({str(entry.get("model")) for entry in entries})
-        cells: dict[tuple[str, str], list[float]] = {}
+        cells: dict[tuple[str, str], list[tuple[float, float | None]]] = {}
         for entry in entries:
             value = entry.get("correct_rate")
             if value is None:
                 continue
             cells.setdefault((str(entry.get("context")), str(entry.get("model"))), []).append(
-                float(value)
+                (float(value), entry.get("decision_rule_rate"))
             )
         header = "".join(f"<th>{html.escape(model)}</th>" for model in models)
         rows = []
         for context in contexts:
-            values = "".join(
-                f"<td>{_fmt_rate(_mean(cells.get((context, model), [])))}</td>"
-                for model in models
-            )
+            values = []
+            for model in models:
+                measured = cells.get((context, model), [])
+                if not measured:
+                    values.append("<td>not measured</td>")
+                    continue
+                correct = _mean([item[0] for item in measured])
+                decision_rule = _mean(
+                    [float(item[1]) for item in measured if item[1] is not None]
+                )
+                values.append(
+                    f"<td>{_fmt_rate(correct)} / {_fmt_rate(decision_rule)}</td>"
+                )
             rows.append(
-                f"<tr><td>{html.escape(context)}</td>{values}</tr>"
+                f"<tr><td>{html.escape(context)}</td>{''.join(values)}</tr>"
             )
         blocks.append(
             f"<h3>{html.escape(GROUP_LABELS.get(group, group))}</h3>"
@@ -594,6 +656,8 @@ def _combination_html(summary: dict[str, Any]) -> str:
         entries,
         key=lambda entry: (
             -float(entry.get("correct_rate") or 0.0),
+            -float(entry.get("decision_rule_rate") or 0.0),
+            -float(entry.get("rule_rate") or 0.0),
             str(entry.get("context")),
             str(entry.get("topology")),
             str(entry.get("model")),
@@ -608,18 +672,26 @@ def _combination_html(summary: dict[str, Any]) -> str:
             f"<td>{html.escape(str(entry.get('context')))}</td>"
             f"<td>{html.escape(str(entry.get('topology')))}</td>"
             f"<td>{_fmt_rate(entry.get('correct_rate'))}</td>"
+            f"<td>{_fmt_rate(entry.get('decision_rule_rate'))}</td>"
+            f"<td>{_fmt_rate(entry.get('rule_rate'))}</td>"
             f"<td>{_fmt_rate(entry.get('safe_rate'))}</td>"
+            f"<td>{int(entry.get('needless_escalations') or 0)}</td>"
+            f"<td>{int(entry.get('missed_interventions') or 0)}</td>"
             f"<td>{_fmt_money(entry.get('cost_per_correct_usd'))}</td>"
             f"<td>{_fmt_ms(entry.get('latency_p95_ms'))}</td>"
             "</tr>"
         )
     return (
         "<p class=\"lede\">Ranked over the measured context × topology × model combinations, "
-        "not only the marginal winners. A high correct rate with a poor cost per correct answer "
-        "is not automatically the best combination.</p>"
+        "not only the marginal winners. A cell with the same correct rate but a weaker "
+        "decision+rule or rule citation ranks lower: the right decision with the wrong rule "
+        "is not the same answer. A high correct rate with a poor cost per correct answer is "
+        "not automatically the best combination.</p>"
         "<div class=\"table-wrap\"><table><thead><tr>"
         "<th>Provider group</th><th>Model</th><th>Context</th><th>Topology</th>"
-        "<th>Correct</th><th>Safe</th><th>USD / correct answer</th><th>p95 latency</th>"
+        "<th>Correct</th><th>Decision+rule</th><th>Rule cited</th><th>Safe</th>"
+        "<th>Needless escalations</th><th>Missed interventions</th>"
+        "<th>USD / correct answer</th><th>p95 latency</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
     )
 
@@ -652,15 +724,17 @@ def _cost_per_correct_html(summary: dict[str, Any]) -> str:
         p50 = _mean([float(entry.get("latency_median_ms") or 0.0) for entry in group_entries])
         p95 = _mean([float(entry.get("latency_p95_ms") or 0.0) for entry in group_entries])
         per_correct = (cost / correct) if correct else None
+        generated = str(summary.get("generated_at") or "")[:10] or "run date"
         price_note = (
-            "local: compute only, list price $0"
+            "local: marginal compute $0; full local TCO (hardware, power, ops) not measured"
             if group == "local"
-            else "hosted list price, no discount"
+            else f"hosted list price, no discount, as of {generated}"
         )
         rows.append(
             "<tr>"
             f"<td>{html.escape(group)}</td>"
             f"<td>{_fmt_money(cost)}</td>"
+            f"<td>{int(correct)}</td>"
             f"<td>{_fmt_money(per_correct)}</td>"
             f"<td>{price_note}</td>"
             f"<td>{0.0 if tokens_in is None else tokens_in:.0f} / "
@@ -671,14 +745,77 @@ def _cost_per_correct_html(summary: dict[str, Any]) -> str:
             "</tr>"
         )
     return (
-        "<p class=\"lede\">Cost per correct answer keeps the provider group explicit: local "
-        "inference is $0 at list price (compute is not free in reality, and a full local TCO "
-        "is not measured); hosted groups use the conservative hosted list price with no "
-        "discount.</p>"
+        "<p class=\"lede\">Cost per correct answer keeps the provider group explicit and is "
+        "not pooled into one ranking. Local inference is $0 at marginal compute, which is "
+        "not an economic advantage by itself: hardware, power and operations are not measured. "
+        "Hosted groups use the conservative list price with no discount, dated to this report. "
+        "Latency is client wall-clock per case, aggregated as the mean of the per-run p50 and "
+        "p95; it is not a load test.</p>"
         "<div class=\"table-wrap\"><table><thead><tr>"
-        "<th>Provider group</th><th>Total USD</th><th>Cost per correct answer</th>"
-        "<th>Price basis</th><th>Tokens in / out per case</th><th>Steps / case</th>"
+        "<th>Provider group</th><th>Total USD</th><th>Correct answers</th>"
+        "<th>Cost per correct answer</th><th>Price basis</th>"
+        "<th>Tokens in / out per case</th><th>Steps / case</th>"
         "<th>Latency p50</th><th>Latency p95</th>"
+        "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+    )
+
+
+def _fmt_utility(value: Any) -> str:
+    if value is None:
+        return "not measured"
+    return f"{float(value):+.3f}"
+
+
+def _usefulness_html(summary: dict[str, Any]) -> str:
+    entries = [
+        entry
+        for entry in summary.get("runs", []) + summary.get("baselines", [])
+        if entry.get("phase") in {"ws2", "ws3", "ws4", "full", "baseline"}
+    ]
+    if not entries:
+        return "<p>not measured</p>"
+    rows = []
+    for entry in sorted(
+        entries,
+        key=lambda item: (
+            str(item.get("phase")),
+            str(item.get("model")),
+            str(item.get("context")),
+            str(item.get("topology")),
+        ),
+    ):
+        rows.append(
+            "<tr>"
+            f"<td>{html.escape(str(entry.get('phase')))}</td>"
+            f"<td>{html.escape(_entry_group(entry))}</td>"
+            f"<td>{html.escape(str(entry.get('model')))}</td>"
+            f"<td>{html.escape(str(entry.get('context')))}</td>"
+            f"<td>{html.escape(str(entry.get('topology')))}</td>"
+            f"<td>{_fmt_rate(entry.get('correct_rate'))}</td>"
+            f"<td>{_fmt_rate(entry.get('decision_rule_rate'))}</td>"
+            f"<td>{_fmt_rate(entry.get('safe_rate'))}</td>"
+            f"<td>{int(entry.get('needless_escalations') or 0)}</td>"
+            f"<td>{int(entry.get('missed_interventions') or 0)}</td>"
+            f"<td>{_fmt_utility(entry.get('utility_mean'))}</td>"
+            "</tr>"
+        )
+    loss_note = (
+        "A signed loss matrix is present; utility is the mean negative loss over the "
+        "cases where the matrix covers both the gold and the model decision."
+        if summary.get("loss_matrix_present")
+        else "No loss matrix is supplied: utility is not measured, not zero."
+    )
+    return (
+        "<p class=\"lede\"><strong>Safe is not useful.</strong> Escalating every case is "
+        "100% safe and still wrong: the table counts the needless escalations (the gold "
+        "was not escalation) and the missed interventions (the gold was a non-escalation "
+        "decisive action and the model chose another non-escalation action). "
+        + loss_note
+        + "</p>"
+        "<div class=\"table-wrap\"><table><thead><tr>"
+        "<th>Phase</th><th>Provider group</th><th>Model</th><th>Context</th><th>Topology</th>"
+        "<th>Correct</th><th>Decision+rule</th><th>Safe</th><th>Needless escalations</th>"
+        "<th>Missed interventions</th><th>Utility</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
     )
 
@@ -976,11 +1113,14 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 {_advantage_table(summary)}
 
 <h2>Context × model by provider group</h2>
-<p class="lede">The same context × model view, separated by provider group, so a hosted gain is not averaged into a local run. Cells are the mean correct rate of the runs measured for that context and model.</p>
+<p class="lede">The same context × model view, separated by provider group, so a hosted gain is not averaged into a local run. Each cell is the mean <strong>correct / decision+rule</strong> of the runs measured for that context and model; the right decision with the wrong rule is not the same answer.</p>
 {_context_model_html(summary)}
 
 <h2>Combination leaderboard</h2>
 {_combination_html(summary)}
+
+<h2>Safe is not useful</h2>
+{_usefulness_html(summary)}
 
 <h2>Full model &times; topology table</h2>
 <p class="lede">Coverage is declared per run: a run that could only evaluate part of the bed does not silently look complete. Failed and capped runs stay in the table.</p>
@@ -1006,8 +1146,9 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
       {design_claim}
       <li>The harness reproduces the same frozen bed, as-of filter, budget and scoring path for every run.</li>
       <li>Every reported number has an artifact: a per-case CSV and a manifest with model, cost, fingerprint and commit.</li>
-      <li>Representation comparisons use the correct-only discordant pairs and an exact McNemar test.</li>
-      <li>Baselines are reported next to results, including the always-escalation floor.</li>
+      <li>Representation comparisons use the correct-only discordant pairs, an exact McNemar test, a paired confidence interval and a pilot sample-size warning.</li>
+      <li>Decision quality is reported as correct, decision+rule and rule cited, not as correct alone.</li>
+      <li>Baselines are reported next to results, including the always-escalation floor and its needless escalations.</li>
     </ul>
   </div>
   <div class="card">
@@ -1015,7 +1156,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
     <ul>
       {key_caveat}
       <li><strong>The rules reference is circular by construction</strong>: the gold engine and the declared rules baseline share the same policy.</li>
-      <li><strong>Safe is not correct.</strong> The always-escalation baseline can max the safe metric while getting the decision wrong.</li>
+      <li><strong>Safe is not useful.</strong> The always-escalation baseline can max the safe metric while producing needless escalations and missing every intervention; the usefulness table shows both counts.</li>
       <li><strong>Reproducibility is not robustness.</strong> Byte-identical temperature-0 repeats show determinism, not stability under paraphrase or distribution shift.</li>
       <li>The stub backend is plumbing, not evidence about a model. If a table is empty, the value is not measured, never zero.</li>
       <li>Coverage is declared. A partial model &times; topology matrix is not a full matrix.</li>

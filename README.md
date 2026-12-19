@@ -302,6 +302,8 @@ If a number is missing, the report says `not measured`, never zero.
 - **Agriculture (bundled demo):** `data/cases/` and `data/policy.json`.
 - **Physical AI — part substitution in kit assembly:** `examples/use-cases/physical-ai/`.
   A non-agricultural bed with `substitute` / `reject` / `escalate` and a missing process flow.
+- **Small business lending — generated bed:** `examples/use-cases/small-business-loan/`.
+  Generated from a paragraph with CurveBend, then validated; under external review.
 
 ## A thank-you
 

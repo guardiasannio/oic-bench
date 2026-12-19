@@ -368,21 +368,24 @@ def run_react(
             f"react-step-{step + 1}",
             "search-or-decide",
         )
+        # An ACTION is a search request, not a decision, even when the query
+        # itself contains an action name ("substitute", "reject", "escalate").
+        action = re.search(r"ACTION:\s*search\(\s*[\"']?(.+?)[\"']?\s*\)", result.text)
+        if action:
+            query = action.group(1)
+            observation = _search_view(view, query)
+            observations.append(f'search("{query}") ->\n{observation}')
+            hits = 0 if observation.startswith("(no matching line") else len(observation.splitlines())
+            trace.annotate(f'action search("{query}") -> observation of {hits} line(s)')
+            notes.append(f'react: action search("{query}") observed {hits} line(s)')
+            continue
         answer = parse_answer(result.text, _actions(policy))
         if answer:
             trace.annotate("decision")
             break
-        action = re.search(r"ACTION:\s*search\(\s*[\"']?(.+?)[\"']?\s*\)", result.text)
-        if not action:
-            trace.annotate("no action and no decision")
-            notes.append("react: no action and no decision => stop")
-            break
-        query = action.group(1)
-        observation = _search_view(view, query)
-        observations.append(f'search("{query}") ->\n{observation}')
-        hits = 0 if observation.startswith("(no matching line") else len(observation.splitlines())
-        trace.annotate(f'action search("{query}") -> observation of {hits} line(s)')
-        notes.append(f'react: action search("{query}") observed {hits} line(s)')
+        trace.annotate("no action and no decision")
+        notes.append("react: no action and no decision => stop")
+        break
     if answer is None:
         answer = {"decision": _escalation(policy), "rule": "R-UNPARSEABLE"}
         notes.append("react: no decision inside the loop => escalate")

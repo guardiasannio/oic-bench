@@ -69,6 +69,19 @@ def _shift_records(
     return shifted
 
 
+def _placebo_case(case: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
+    """The target's identity, question and time, with the shifted records.
+
+    The placebo must remove the target's evidence signal. Passing the target
+    case with the source records still lets build_features and applicable_rules
+    read the target's missing/stale/conflict findings and selected rule, which
+    makes the control reproduce the answer.
+    """
+    view_case = dict(case)
+    view_case["records"] = records
+    return view_case
+
+
 def _make_view(
     representation: str,
     case: dict[str, Any],
@@ -189,11 +202,13 @@ def execute_run(
             source_case = cases[(index + 1) % len(cases)]
             records = _shift_records(case, source_case)
             records = eligible_records(records, case.get("decision_at"))
+            view_case = _placebo_case(case, records)
         else:
             records = eligible_records(case.get("records", []), case.get("decision_at"))
+            view_case = case
         view = _make_view(
             representation,
-            case,
+            view_case,
             policy,
             records,
             include_rule_nodes,

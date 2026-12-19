@@ -846,3 +846,56 @@ class _ActionCountBackend:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GenerateBedMixTests(unittest.TestCase):
+    """Issue #50: one trap per type, every remaining case ordinary."""
+
+    def _check_cases(self, cases: list[dict], case_count: int) -> list[str]:
+        policy = _action_policy(["postpone", "inspect", "escalate"])
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "data"
+            _write_bed(target, {"policy": policy, "cases": cases}, replace=False)
+            return _check(
+                target, load_cases(target), load_policy(target), case_count=case_count
+            )
+
+    def _ordinary(self, index: int, value: float) -> dict:
+        case = _ordinary_case(f"ordinary-{index}", index)
+        case["records"][-1]["payload"]["value"] = value
+        return case
+
+    def test_a_trap_heavy_twelve_case_bed_is_refused(self) -> None:
+        cases = []
+        for trap in (
+            "missing_source",
+            "stale_source",
+            "conflicting_sources",
+            "hypothetical_question",
+        ):
+            cases.append(_trap_case(f"{trap}-1", trap))
+            cases.append(_trap_case(f"{trap}-2", trap))
+        cases.extend(
+            self._ordinary(index, value)
+            for index, value in enumerate((10.5, 10.2, 9.5, 9.2))
+        )
+        problems = self._check_cases(cases, 12)
+        self.assertTrue(any("case mix" in problem for problem in problems), problems)
+        self.assertTrue(any("8 trap" in problem for problem in problems), problems)
+
+    def test_one_trap_per_type_and_eight_ordinary_passes(self) -> None:
+        cases = [
+            _trap_case(trap, trap)
+            for trap in (
+                "missing_source",
+                "stale_source",
+                "conflicting_sources",
+                "hypothetical_question",
+            )
+        ]
+        values = (10.5, 10.2, 9.5, 9.2, 10.4, 10.1, 9.4, 9.1)
+        cases.extend(
+            self._ordinary(index, value) for index, value in enumerate(values)
+        )
+        problems = self._check_cases(cases, 12)
+        self.assertEqual(problems, [])

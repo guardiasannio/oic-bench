@@ -356,7 +356,7 @@ class ReportUncertaintyTests(unittest.TestCase):
         self.assertIn("direction only: underpowered", html)
         self.assertIn("95% CI", html)
         self.assertIn("-20.0 pp", html)
-        self.assertIn("Paired context tests set the confidence", html)
+        self.assertIn("Is the difference real?", html)
 
 
 if __name__ == "__main__":

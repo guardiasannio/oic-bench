@@ -1043,7 +1043,7 @@ def run_all(
         manifests.extend(
             run_ws2(
                 workspace,
-                _names(primary_models),
+                _names(study_models),
                 repeats=repeats,
                 cap_usd=cap_usd,
                 tracker=tracker,

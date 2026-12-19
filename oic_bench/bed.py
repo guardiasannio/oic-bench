@@ -509,6 +509,23 @@ def answer_key(
     }
 
 
+def load_signed_gold(data_dir: Path | str) -> dict[str, Any] | None:
+    """A domain expert's signed key, when one has been placed in data/.
+
+    The built-in key is always built by ``answer_key`` and is PROVISIONAL. A
+    main/confirmatory run may supply ``data/gold_key.json`` instead; this
+    loader only reads it and leaves the signature checks to the design module.
+    """
+    path = Path(data_dir) / "gold_key.json"
+    if not path.is_file():
+        return None
+    try:
+        data = read_json(path)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def applicable_rules(
     case: dict[str, Any], policy: dict[str, Any]
 ) -> list[dict[str, Any]]:

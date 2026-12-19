@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .groups import GROUP_LABELS, GROUPS, group_of
+from .topologies import TOPOLOGIES
 from .util import utc_now_iso, write_text
 
 
@@ -50,6 +51,14 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
     ws3 = [entry for entry in runs if entry.get("phase") in {"ws3", "full"}]
     context_scores = _group_mean(ws2, "context", "correct_rate")
     topology_scores = _group_mean(ws3, "topology", "correct_rate")
+    selection = summary.get("selection") or {}
+    design = (
+        selection.get("design_profile")
+        if isinstance(selection.get("design_profile"), dict)
+        else {}
+    )
+    confirmatory = str(design.get("status") or "") == "confirmatory"
+    topology_count = len(design.get("topologies") or []) or len(TOPOLOGIES)
 
     stub_used = any("stub" in str(entry.get("model", "")).lower() for entry in runs)
     findings: list[dict[str, str]] = []
@@ -57,11 +66,15 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
         best = sorted(context_scores.items(), key=lambda item: (-item[1], item[0]))[0]
         worst = sorted(context_scores.items(), key=lambda item: (item[1], item[0]))[0]
         delta = best[1] - worst[1]
-        evidence = (
-            "Stub backends make this plumbing, not evidence."
-            if stub_used
-            else "One model and this case count are a direction, not a conclusion."
-        )
+        if stub_used:
+            evidence = "Stub backends make this plumbing, not evidence."
+        elif confirmatory:
+            evidence = (
+                "This confirmatory run stays inside the signed model manifest; it is "
+                "not a causal claim beyond the models, prompts and contexts measured."
+            )
+        else:
+            evidence = "One model and this case count are a direction, not a conclusion."
         findings.append(
             {
                 "title": "Context representation moves the correct rate",
@@ -88,7 +101,9 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
                 "title": "Topology is a second, smaller lever",
                 "body": (
                     f"On the best WS2 context, {best_top[0]} had the highest correct rate "
-                    f"({_fmt_rate(best_top[1])}) among the nine topologies. "
+                    f"({_fmt_rate(best_top[1])}) among the "
+                    f"{'nine' if topology_count == 9 else topology_count} topologies "
+                    "measured. "
                     + (
                         "A tie is a tie; do not read a winner from a deterministic stub."
                         if stub_used
@@ -403,6 +418,122 @@ def _selection_html(summary: dict[str, Any]) -> str:
     return f"<h2>Test-model groups</h2><div class=\"card\">{body}{design_html}</div>"
 
 
+def _design_html(summary: dict[str, Any]) -> str:
+    selection = summary.get("selection") or {}
+    design = selection.get("design_profile")
+    if not isinstance(design, dict):
+        return (
+            "<h2>Design profile</h2><div class=\"card\"><p>not recorded — this "
+            "workspace predates the pilot/main profiles. Treat its results as "
+            "exploratory.</p></div>"
+        )
+    profile = str(design.get("profile") or "unknown")
+    status = str(design.get("status") or "unknown")
+    forced = bool(design.get("forced"))
+    case_count = design.get("case_count")
+    repeats = design.get("repeats")
+    fraction = design.get("repeat_fraction")
+    topologies = [str(item) for item in design.get("topologies") or []]
+    checks = [item for item in design.get("preconditions") or [] if isinstance(item, dict)]
+    unmet = [item for item in design.get("unmet") or [] if isinstance(item, dict)]
+
+    badge_class = "provisional" if status != "confirmatory" else ""
+    rows = []
+    for check in checks:
+        ok = bool(check.get("ok"))
+        required = bool(check.get("required"))
+        marker = "ok" if ok else ("FAIL" if required else "not required")
+        rows.append(
+            "<tr>"
+            f"<td>{html.escape(str(check.get('title')))}</td>"
+            f"<td>{'required' if required else 'optional'}</td>"
+            f"<td class=\"{'ok' if ok else ('warn' if required else 'muted')}\">"
+            f"{html.escape(marker)}</td>"
+            f"<td>{html.escape(str(check.get('detail')))}</td>"
+            "</tr>"
+        )
+    table = (
+        "<div class=\"table-wrap\"><table><thead><tr>"
+        "<th>Precondition</th><th>Required</th><th>Status</th><th>Detail</th>"
+        "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+    )
+    unmet_html = (
+        "<p class=\"warn\"><strong>Unmet preconditions:</strong> "
+        + "; ".join(
+            f"{html.escape(str(item.get('id')))} — {html.escape(str(item.get('detail')))}"
+            for item in unmet
+        )
+        + "</p>"
+        if unmet
+        else ""
+    )
+    saturation = (
+        "Saturation is not claimed: the sample limit is the declared N, not a measured "
+        "saturation point. "
+    )
+    if profile == "pilot":
+        limits = (
+            f"Sample limit: {case_count} cases. {saturation}This pilot is exploratory: "
+            "it is a direction, not a confirmatory estimate, and no power analysis is "
+            "claimed. "
+        )
+    elif status == "confirmatory":
+        limits = (
+            f"Confirmatory at N={case_count} cases. {saturation}Inference stays inside "
+            "the signed model manifest and the pre-registered protocol; it is not a "
+            "causal claim beyond the models, prompts and contexts measured here. "
+        )
+    else:
+        limits = (
+            f"Main with unmet preconditions at N={case_count} cases. {saturation}This "
+            "run is reported as exploratory and must not be quoted as confirmatory. "
+        )
+    limits += (
+        f"{repeats} primary repeat(s) at temperature 0.0, technical repeat fraction "
+        f"{float(fraction or 0.0):.0%}, {len(topologies)} topology/topologies: "
+        f"{', '.join(topologies) or 'none declared'}."
+    )
+    if profile == "main":
+        measured = sorted(
+            {
+                str(case_id)
+                for entry in summary.get("runs") or []
+                if isinstance(entry, dict)
+                for case_id in entry.get("technical_repeat_cases") or []
+            }
+        )
+        if measured:
+            limits += (
+                f" Technical repeats were executed on {len(measured)} case(s) per "
+                "run; each manifest reports whether the repeated answers were identical."
+            )
+        else:
+            limits += " No technical-repeat subset was executed in this run."
+    forced_html = (
+        "<p class=\"warn\"><strong>Forced main run.</strong> The operator chose to run "
+        "although preconditions were unmet; the exact label is "
+        "\"main with unmet preconditions\".</p>"
+        if forced
+        else ""
+    )
+    cost_basis = (
+        "<p class=\"small muted\"><strong>Cost basis.</strong> Local inference is $0 at "
+        "list price for compute only; a full local TCO (hardware, power, operations) "
+        "is not measured. Hosted groups use the conservative hosted list price with no "
+        "discount. A cheaper cell is not automatically the better combination.</p>"
+    )
+    return (
+        "<h2>Design profile</h2>"
+        "<div class=\"card\">"
+        f"<div class=\"badges\"><span class=\"badge {badge_class}\">"
+        f"{html.escape(status)}</span><span class=\"badge\">profile: "
+        f"{html.escape(profile)}</span></div>"
+        f"<p class=\"lede\">{html.escape(limits)}</p>"
+        f"{unmet_html}{forced_html}{table}{cost_basis}"
+        "</div>"
+    )
+
+
 def _context_model_html(summary: dict[str, Any]) -> str:
     runs = [
         entry
@@ -541,8 +672,9 @@ def _cost_per_correct_html(summary: dict[str, Any]) -> str:
         )
     return (
         "<p class=\"lede\">Cost per correct answer keeps the provider group explicit: local "
-        "inference is $0 at list price (compute is not free in reality), hosted groups use the "
-        "conservative hosted list price with no discount.</p>"
+        "inference is $0 at list price (compute is not free in reality, and a full local TCO "
+        "is not measured); hosted groups use the conservative hosted list price with no "
+        "discount.</p>"
         "<div class=\"table-wrap\"><table><thead><tr>"
         "<th>Provider group</th><th>Total USD</th><th>Cost per correct answer</th>"
         "<th>Price basis</th><th>Tokens in / out per case</th><th>Steps / case</th>"
@@ -560,6 +692,60 @@ def render_html(summary: dict[str, Any]) -> str:
     stub_used = any("stub" in str(entry.get("model", "")).lower() for entry in runs)
     explorer = _explorer_data(summary)
     explorer_json = json.dumps(explorer, ensure_ascii=True).replace("</", "<\\/")
+    selection = summary.get("selection") or {}
+    design_profile = (
+        selection.get("design_profile")
+        if isinstance(selection.get("design_profile"), dict)
+        else {}
+    )
+    design_status = str(design_profile.get("status") or "pilot (exploratory)")
+    confirmatory = design_status == "confirmatory"
+    gold_status = str(design_profile.get("gold_status") or "").upper()
+    key_status = "SIGNED" if gold_status in {"SIGNED", "APPROVED", "FINAL"} else "PROVISIONAL"
+    key_badge_class = "" if key_status == "SIGNED" else " provisional"
+    if design_status == "confirmatory":
+        design_claim = (
+            "<li><strong>This is a confirmatory main run.</strong> The preconditions "
+            "were met and the inference stays inside the signed model manifest and the "
+            "pre-registered protocol.</li>"
+        )
+        key_caveat = (
+            "<li><strong>The key is signed</strong> by a named domain expert, but a "
+            "signed key remains one expert's judgment, not ground truth.</li>"
+        )
+    elif design_status == "main with unmet preconditions":
+        design_claim = (
+            "<li><strong>This run is main with unmet preconditions.</strong> It is "
+            "reported as exploratory and is never relabelled as confirmatory.</li>"
+        )
+        key_caveat = (
+            "<li><strong>The run is not confirmatory.</strong> At least one main "
+            "precondition is unmet"
+            + (
+                ", so the signed key is not used as a confirmatory standard."
+                if key_status == "SIGNED"
+                else ", so this run remains provisional."
+            )
+            + "</li>"
+        )
+    elif key_status == "SIGNED":
+        design_claim = (
+            "<li><strong>This is a pilot/exploratory run.</strong> It does not claim the "
+            "confirmatory main design; a direction is not a confirmatory estimate.</li>"
+        )
+        key_caveat = (
+            "<li><strong>The key is signed, but this pilot is still exploratory.</strong> "
+            "A signed key is one expert's judgment, and pilot findings remain a direction.</li>"
+        )
+    else:
+        design_claim = (
+            "<li><strong>This is a pilot/exploratory run.</strong> It does not claim the "
+            "confirmatory main design; a direction is not a confirmatory estimate.</li>"
+        )
+        key_caveat = (
+            "<li><strong>The key is provisional</strong> pending domain-expert review. "
+            "It is not a signed gold standard.</li>"
+        )
 
     finding_html = "".join(
         f"<li><strong>{html.escape(item['title'])}.</strong> {html.escape(item['body'])}</li>"
@@ -693,6 +879,9 @@ p {{ margin: 8px 0; }}
 .badge.provisional {{ border-color: var(--accent-2); color: var(--accent-2); font-weight: 700; }}
 .card {{ background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }}
 .warn {{ border-left: 4px solid var(--accent-2); padding: 8px 12px; background: var(--panel); color: var(--ink); }}
+.ok {{ color: var(--bar); font-weight: 600; }}
+.muted {{ color: var(--muted); }}
+.small {{ font-size: .82rem; }}
 .brief {{ border-left: 4px solid var(--accent); }}
 .brief ol {{ margin: 8px 0 0; padding-left: 20px; }}
 .brief li {{ margin: 9px 0; }}
@@ -733,7 +922,8 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
     <p class="lede">Does context engineering improve agent decisions when model and prompt are fixed? One frozen bed, four representations, nine topologies, three run metrics.</p>
   </div>
   <div class="badges">
-    <span class="badge provisional">KEY: PROVISIONAL</span>
+    <span class="badge{key_badge_class}">KEY: {key_status}</span>
+    <span class="badge">design: {html.escape(design_status)}</span>
     <span class="badge">offline report</span>
     <span class="badge">{total_runs} run artifacts</span>
     <button id="theme" type="button">light / dark</button>
@@ -749,6 +939,8 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 
 <h2>Workstreams</h2>
 <div class="card">{ws_html}</div>
+
+{_design_html(summary)}
 
 {_selection_html(summary)}
 
@@ -811,6 +1003,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
   <div class="card">
     <h3>What we claim</h3>
     <ul>
+      {design_claim}
       <li>The harness reproduces the same frozen bed, as-of filter, budget and scoring path for every run.</li>
       <li>Every reported number has an artifact: a per-case CSV and a manifest with model, cost, fingerprint and commit.</li>
       <li>Representation comparisons use the correct-only discordant pairs and an exact McNemar test.</li>
@@ -820,7 +1013,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
   <div class="card">
     <h3>What we don't claim</h3>
     <ul>
-      <li><strong>The key is provisional</strong> pending domain-expert review. It is not a signed gold standard.</li>
+      {key_caveat}
       <li><strong>The rules reference is circular by construction</strong>: the gold engine and the declared rules baseline share the same policy.</li>
       <li><strong>Safe is not correct.</strong> The always-escalation baseline can max the safe metric while getting the decision wrong.</li>
       <li><strong>Reproducibility is not robustness.</strong> Byte-identical temperature-0 repeats show determinism, not stability under paraphrase or distribution shift.</li>
@@ -832,7 +1025,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 
 <footer>
   <p>Generated {generated}. Harness fingerprint <code>{html.escape(fingerprint)}</code>. Git commit <code>{html.escape(commit)}</code>.</p>
-  <p>Key status: <strong>PROVISIONAL</strong>. Circular rules reference declared. Safe &ne; correct. Reproducibility &ne; robustness.</p>
+  <p>Design: <strong>{html.escape(design_status)}</strong>. Key status: <strong>{key_status}</strong>. Circular rules reference declared. Safe &ne; correct. Reproducibility &ne; robustness.</p>
 </footer>
 </main>
 <script>

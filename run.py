@@ -43,6 +43,7 @@ from oic_bench.backends import (
     watsonx_text_model_ids,
 )
 from oic_bench.bed import answer_key, load_cases, load_policy
+from oic_bench.design import DesignRefused, describe, prompt_design, resolve_design
 from oic_bench.generate_bed import generate_bed
 from oic_bench.groups import GROUPS, prompt_groups
 from oic_bench.runner import run_all
@@ -252,10 +253,23 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="run every context x topology x selected model instead of ws2 -> ws4",
     )
+    parser.add_argument(
+        "--design",
+        choices=["pilot", "main"],
+        help="design profile: pilot/exploratory (default) or main/confirmatory",
+    )
+    parser.add_argument(
+        "--force-main",
+        action="store_true",
+        help="run main with unmet preconditions and label it exactly so",
+    )
     args = parser.parse_args(argv)
 
     root = Path(args.workspace).expanduser().resolve()
     interactive = sys.stdin.isatty() and not args.yes
+    design = args.design
+    if design is None:
+        design = prompt_design() if interactive else "pilot"
 
     # 1/3 — the use case
     description = args.description
@@ -512,6 +526,20 @@ def main(argv: list[str] | None = None) -> int:
             print("Stopped. The bed is in data/; edit it and run `python3 run.py` again.")
             return 0
 
+    try:
+        design_info = resolve_design(
+            root,
+            design,
+            force=args.force_main,
+            repeats=1,
+            cases=cases,
+            model_configs=load_model_configs(root),
+        )
+    except DesignRefused as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    print(describe(design_info))
+
     print("Running WS1-WS4 ...")
     try:
         result = run_all(
@@ -524,7 +552,12 @@ def main(argv: list[str] | None = None) -> int:
             fraction=args.fraction,
             groups=groups,
             disabled_groups=disabled_groups,
+            design=design_info["profile"],
+            force_main=args.force_main,
         )
+    except DesignRefused as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     except Exception as exc:  # noqa: BLE001
         print(f"run failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         print("The failed run is kept under results/.", file=sys.stderr)
@@ -545,6 +578,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print()
     print("RESULT")
+    print(f"0. Design: {result.get('design', {}).get('status', design_info['status'])}")
     print(f"1. Best context: {best} — {correct:.0f}/{n_cases:.0f} correct")
     print(f"2. Cost: ${cost:.4f} — {tokens:.0f} tokens — {len(runs)} runs")
     print(f"3. Story: {result.get('story', result['report'])}")

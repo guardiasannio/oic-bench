@@ -37,6 +37,19 @@ def mcnemar_exact(discordant_a_wins: int, discordant_b_wins: int) -> dict[str, f
     }
 
 
+def _wilson_interval(successes: int, n: int, z: float = Z_95) -> tuple[float, float]:
+    """Wilson score interval for one proportion."""
+    if n <= 0:
+        return 0.0, 1.0
+    p = successes / n
+    denominator = 1.0 + (z * z) / n
+    centre = (p + (z * z) / (2.0 * n)) / denominator
+    half = (
+        z * sqrt(p * (1.0 - p) / n + (z * z) / (4.0 * n * n)) / denominator
+    )
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
 def paired_discordance(
     rows_a: list[dict[str, Any]], rows_b: list[dict[str, Any]]
 ) -> dict[str, float]:
@@ -50,6 +63,7 @@ def paired_discordance(
     common = sorted(set(by_case_a) & set(by_case_b))
     a_wins = 0
     b_wins = 0
+    both_correct = 0
     def truthy(value: object) -> bool:
         if isinstance(value, bool):
             return value
@@ -62,6 +76,8 @@ def paired_discordance(
             a_wins += 1
         elif b_correct and not a_correct:
             b_wins += 1
+        elif a_correct and b_correct:
+            both_correct += 1
     result = mcnemar_exact(a_wins, b_wins)
     n = len(common)
     result["paired_cases"] = float(n)
@@ -70,10 +86,22 @@ def paired_discordance(
         (a_wins + b_wins - ((a_wins - b_wins) ** 2) / n) / (n**2) if n else 0.0
     )
     standard_error = sqrt(max(variance, 0.0))
+    # Newcombe (1998) interval for a paired difference: combine the Wilson
+    # intervals of the two proportions. A Wald interval is anti-conservative
+    # with a handful of discordant pairs and can exclude zero while the exact
+    # McNemar test does not.
+    p_a = ((both_correct + a_wins) / n) if n else 0.0
+    p_b = ((both_correct + b_wins) / n) if n else 0.0
+    low_a, high_a = _wilson_interval(both_correct + a_wins, n)
+    low_b, high_b = _wilson_interval(both_correct + b_wins, n)
     result["difference"] = difference
-    result["ci_low"] = max(-1.0, difference - Z_95 * standard_error)
-    result["ci_high"] = min(1.0, difference + Z_95 * standard_error)
-    result["ci_method"] = "Wald 95% interval for a paired difference"
+    result["ci_low"] = max(
+        -1.0, difference - sqrt((p_a - low_a) ** 2 + (high_b - p_b) ** 2)
+    )
+    result["ci_high"] = min(
+        1.0, difference + sqrt((high_a - p_a) ** 2 + (p_b - low_b) ** 2)
+    )
+    result["ci_method"] = "Newcombe 95% interval for a paired difference"
     result["min_detectable_difference"] = Z_80 * standard_error
     result["underpowered"] = n < PILOT_PAIRED_MIN
     result["warning"] = (

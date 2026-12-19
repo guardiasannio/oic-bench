@@ -373,8 +373,9 @@ def _mcnemar_table(summary: dict[str, Any]) -> str:
     return (
         "<p class=\"lede\">Paired on the cases present in both runs. A wins is A "
         "correct and B wrong; B wins is the reverse. The p-value is the exact "
-        "two-tailed McNemar; the interval is an approximate Wald 95% interval for "
-        "the paired difference and is wide at small N. A raw spread is not a result: "
+        "two-tailed McNemar; the interval is the Newcombe 95% interval for the "
+        "paired difference, which stays consistent with the exact test at small N. "
+        "A raw spread is not a result: "
         "below 50 paired cases the table says direction only.</p>"
         "<div class=\"table-wrap\"><table><thead><tr>"
         "<th>Model</th><th>A</th><th>B</th><th>A wins</th><th>B wins</th><th>Pairs</th>"

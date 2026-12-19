@@ -160,7 +160,23 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
                 "not a causal claim beyond the models, prompts and contexts measured."
             )
         else:
-            evidence = "One model and this case count are a direction, not a conclusion."
+            evidence = "This is a direction, not a conclusion."
+        ws2_models = sorted({str(entry.get("model")) for entry in ws2})
+        saturated = 0
+        for model in ws2_models:
+            rows = [entry for entry in ws2 if str(entry.get("model")) == model]
+            contexts_measured = {str(entry.get("context")) for entry in rows}
+            if contexts_measured >= {"A_raw", "B_curated", "C_wiki", "D_graph"} and all(
+                float(entry.get("correct_rate") or 0.0) == 1.0 for entry in rows
+            ):
+                saturated += 1
+        saturation_note = (
+            f" {saturated} of {len(ws2_models)} models reach 12/12 in every context; "
+            "the spread is carried by the others, so the bed is at ceiling for the "
+            "strongest models."
+            if saturated and len(ws2_models)
+            else ""
+        )
         findings.append(
             {
                 "title": "1. Does the way we present the evidence change the decision?",
@@ -168,7 +184,7 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
                     f"Across WS2 the weakest representation was {worst[0]} at "
                     f"{_fmt_rate(worst[1])} correct; the best was {best[0]} at "
                     f"{_fmt_rate(best[1])}. The spread is {delta * 100:.1f} percentage points "
-                    f"at the same token budget. {evidence}"
+                    f"at the same token budget.{saturation_note} {evidence}"
                 ),
             }
         )

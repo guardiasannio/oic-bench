@@ -852,6 +852,33 @@ def _usefulness_html(summary: dict[str, Any]) -> str:
         if summary.get("loss_matrix_present")
         else "No loss matrix is supplied: utility is not measured, not zero."
     )
+    bed = summary.get("bed") or {}
+    mix = bed.get("mix") or {}
+    escalation_floor = bed.get("escalation_baseline") or {}
+    mix_note = ""
+    if mix:
+        traps = int(mix.get("traps") or 0)
+        ordinary = int(mix.get("ordinary") or 0)
+        by_type = mix.get("by_type") or {}
+        trap_types = (
+            ", ".join(f"{html.escape(str(kind))}={int(by_type[kind])}" for kind in sorted(by_type))
+            if by_type
+            else "none"
+        )
+        mix_note = (
+            f"<p class=\"lede\"><strong>Bed mix.</strong> <strong>{traps} trap</strong> "
+            f"and <strong>{ordinary} ordinary</strong> cases; traps by type: "
+            f"{trap_types}. A trap-heavy bed raises the escalation floor by accident, "
+            "so read the table against the mix.</p>"
+        )
+        if escalation_floor:
+            mix_note += (
+                "<p class=\"lede\">The always_escalate baseline is correct "
+                f"{int(escalation_floor.get('correct') or 0)}/"
+                f"{int(escalation_floor.get('n_cases') or 0)} and produces "
+                f"<strong>{int(escalation_floor.get('needless_escalations') or 0)}</strong> "
+                "needless escalations.</p>"
+            )
     return (
         "<p class=\"lede\"><strong>Safe is not useful.</strong> Escalating every case is "
         "100% safe and still wrong: the table counts the needless escalations (the gold "
@@ -859,7 +886,8 @@ def _usefulness_html(summary: dict[str, Any]) -> str:
         "decisive action and the model chose another non-escalation action). "
         + loss_note
         + "</p>"
-        "<div class=\"table-wrap\"><table><thead><tr>"
+        + mix_note
+        + "<div class=\"table-wrap\"><table><thead><tr>"
         "<th>Phase</th><th>Provider group</th><th>Model</th><th>Context</th><th>Topology</th>"
         "<th>Correct</th><th>Decision+rule</th><th>Safe</th><th>Failed</th>"
         "<th>Status</th><th>Needless escalations</th>"

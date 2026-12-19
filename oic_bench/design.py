@@ -58,6 +58,35 @@ class DesignRefused(ValueError):
         )
 
 
+def _mix_detail(coverage: dict[str, Any], minimum: int) -> str:
+    """Say how many traps and ordinary cases the bed has, and the floor they set.
+
+    A trap-heavy bed makes the escalation baseline look good by accident: every
+    trap is gold ``escalate``, so the mix belongs next to the coverage counts.
+    """
+    mix = coverage.get("mix") or {}
+    baseline = coverage.get("escalation_baseline") or {}
+    traps = int(mix.get("traps") or 0)
+    ordinary = int(mix.get("ordinary") or 0)
+    by_type = mix.get("by_type") or {}
+    parts = [f"{traps} trap, {ordinary} ordinary case(s)"]
+    if by_type:
+        rendered = ", ".join(f"{kind}={by_type[kind]}" for kind in sorted(by_type))
+        parts.append(f"traps by type: {rendered}")
+    parts.append(
+        f"every required action appears at least {minimum} time(s): "
+        f"{coverage.get('counts')}"
+    )
+    if baseline:
+        action = str(baseline.get("action") or "escalate")
+        parts.append(
+            f"the always_escalate baseline ({action}) is correct "
+            f"{baseline.get('correct')}/{baseline.get('n_cases')} with "
+            f"{baseline.get('needless_escalations')} needless escalations"
+        )
+    return "; ".join(parts)
+
+
 def normalise_design(value: str | None) -> str:
     name = str(value or PILOT).strip().lower()
     aliases = {
@@ -432,8 +461,7 @@ def evaluate_design(
                 "gold_action_coverage",
                 "Every declared action is a gold decision",
                 coverage["problems"],
-                f"every required action appears at least {coverage['minimum']} "
-                f"time(s): {coverage['counts']}",
+                _mix_detail(coverage, coverage["minimum"]),
                 required=False,
             )
         )
@@ -525,8 +553,7 @@ def evaluate_design(
                 "gold_action_coverage",
                 "Every declared action is a gold decision at least twice",
                 main_coverage["problems"],
-                f"every required action appears at least "
-                f"{main_coverage['minimum']} time(s): {main_coverage['counts']}",
+                _mix_detail(main_coverage, main_coverage["minimum"]),
             )
         )
         checks.append(

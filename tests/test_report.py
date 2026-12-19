@@ -177,6 +177,38 @@ class ReportUsefulnessTests(unittest.TestCase):
         self.assertIn(">10<", html)
         self.assertIn("utility is not measured", html.lower())
 
+    def test_the_usefulness_section_shows_the_mix_next_to_the_escalation_floor(self) -> None:
+        baseline = _entry(
+            "—",
+            group="baseline",
+            safe=1.0,
+            correct=4 / 12,
+            decision_rule=0.0,
+            rule=0.0,
+            needless=8,
+            missed=0,
+            cost=0.0,
+            correct_count=4,
+        )
+        baseline["phase"] = "baseline"
+        baseline["topology"] = "always_escalate"
+        summary = _summary([_entry("real")], baselines=[baseline])
+        summary["bed"] = {
+            "case_count": 12,
+            "mix": {"traps": 4, "ordinary": 8, "by_type": {"missing_source": 1}},
+            "escalation_baseline": {
+                "action": "escalate",
+                "correct": 4,
+                "n_cases": 12,
+                "needless_escalations": 8,
+            },
+        }
+        html = render_html(summary)
+        self.assertIn("4 trap", html)
+        self.assertIn("8 ordinary", html)
+        self.assertIn("always_escalate", html)
+        self.assertIn("8</strong> needless escalations", html)
+
     def test_a_supplied_loss_matrix_marks_utility_as_measured(self) -> None:
         summary = _summary([_entry("a", utility=-0.25)])
         summary["loss_matrix_present"] = True

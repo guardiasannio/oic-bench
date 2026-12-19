@@ -9,7 +9,12 @@ from types import SimpleNamespace
 from unittest import mock
 
 import oic_bench.generate_bed as generate_bed_module
-from oic_bench.bed import answer_key, load_cases, load_policy
+from oic_bench.bed import (
+    answer_key,
+    gold_action_coverage,
+    load_cases,
+    load_policy,
+)
 from oic_bench.generate_bed import _check, _looks_truncated, _write_bed
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -281,6 +286,41 @@ def _batch_two() -> list[dict]:
     ]
 
 
+def _balanced_twelve() -> list[dict]:
+    """The issue #50 target bed: one case per trap and eight ordinary cases."""
+    traps = [
+        _batch_one()[0],
+        _batch_one()[1],
+        _batch_two()[0],
+        _batch_two()[1],
+    ]
+    cases = [copy.deepcopy(case) for case in traps]
+    for index in range(4):
+        cases.append(_copy_case(_batch_one()[2], f"inspect-{index}"))
+    for index in range(4):
+        cases.append(_copy_case(_batch_two()[2], f"postpone-{index}"))
+    return cases
+
+
+def _trap_heavy_twelve() -> list[dict]:
+    """The pilot shape: two cases per trap and four ordinary cases."""
+    traps = [
+        _batch_one()[0],
+        _batch_one()[1],
+        _batch_two()[0],
+        _batch_two()[1],
+    ]
+    cases: list[dict] = []
+    for template in traps:
+        cases.append(copy.deepcopy(template))
+        cases.append(_copy_case(template, "second"))
+    for index in range(2):
+        cases.append(_copy_case(_batch_one()[2], f"inspect-{index}"))
+    for index in range(2):
+        cases.append(_copy_case(_batch_two()[2], f"postpone-{index}"))
+    return cases
+
+
 def _problems(policy: dict, cases: list[dict]) -> list[str]:
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "data"
@@ -520,6 +560,99 @@ class GenerateBedBatchingTests(unittest.TestCase):
         self.assertTrue(_looks_truncated('{"a": 1', 10))
         self.assertTrue(_looks_truncated('{"a": 1}', 1024))
         self.assertFalse(_looks_truncated('{"a": 1}', 10))
+
+
+class _MixReplyBackend:
+    """Returns the same policy and whatever cases the test supplies."""
+
+    def __init__(self, cases: list[dict]) -> None:
+        self.cases = cases
+        self.prompts: list[str] = []
+
+    def complete(self, prompt: str, temperature: float = 0.0):
+        self.prompts.append(prompt)
+        return SimpleNamespace(
+            text=json.dumps({"policy": _policy(), "cases": self.cases}),
+            input_tokens=100,
+            output_tokens=300,
+            cost_usd=0.0,
+            latency_ms=1.0,
+        )
+
+
+def _generate_with_mix(backend: _MixReplyBackend, case_count: int):
+    config = {"name": "fake-chat", "backend": "openai_compatible", "model": "fake"}
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+        generate_bed_module, "load_model_configs", return_value=[config]
+    ), mock.patch.object(generate_bed_module, "make_backend", return_value=backend):
+        workspace = Path(tmp)
+        result = generate_bed_module.generate_bed(
+            workspace,
+            "a pipeline decision",
+            model_name="fake-chat",
+            attempts=1,
+            case_count=case_count,
+        )
+        data = workspace / "data"
+        stored = load_cases(data) if (data / "policy.json").is_file() else []
+        policy = load_policy(data) if stored else {}
+    return result, stored, policy
+
+
+class GenerateBedMixTests(unittest.TestCase):
+    def test_a_trap_heavy_twelve_case_reply_is_refused(self) -> None:
+        backend = _MixReplyBackend(_trap_heavy_twelve())
+        result, stored, policy = _generate_with_mix(backend, 12)
+        self.assertFalse(result["ok"])
+        message = " ".join(result["errors"])
+        self.assertIn("mix", message.lower())
+        self.assertIn("8 trap", message)
+        self.assertIn("4 ordinary", message)
+        self.assertEqual(stored, [])
+        self.assertEqual(policy, {})
+
+    def test_a_twelve_case_bed_with_one_trap_per_type_and_eight_ordinary_is_written(self) -> None:
+        backend = _MixReplyBackend(_balanced_twelve())
+        result, stored, policy = _generate_with_mix(backend, 12)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(len(stored), 12)
+        self.assertEqual(policy["case_mix"]["traps"], 4)
+        self.assertEqual(policy["case_mix"]["ordinary"], 8)
+        coverage = gold_action_coverage(stored, policy)
+        self.assertEqual(coverage["minimum"], 2)
+        for action in ("postpone", "inspect", "escalate"):
+            self.assertGreaterEqual(coverage["counts"][action], 2)
+
+    def test_the_twelve_case_prompt_states_the_mix_explicitly(self) -> None:
+        backend = _MixReplyBackend(_balanced_twelve())
+        result, _, _ = _generate_with_mix(backend, 12)
+        self.assertTrue(result["ok"], result)
+        prompt = backend.prompts[0]
+        self.assertIn("4 trap cases", prompt)
+        self.assertIn("8 ordinary", prompt)
+        self.assertNotIn("at least one of EACH", prompt)
+        self.assertNotIn("the two ordinary cases", prompt)
+
+    def test_the_six_case_batched_path_keeps_four_traps_and_two_ordinary(self) -> None:
+        backend = _BatchedReplyBackend()
+        config = {"name": "fake-chat", "backend": "watsonx", "model": "mistral-large-2512"}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+            generate_bed_module, "load_model_configs", return_value=[config]
+        ), mock.patch.object(generate_bed_module, "make_backend", return_value=backend):
+            workspace = Path(tmp)
+            result = generate_bed_module.generate_bed(
+                workspace, "a pipeline decision", model_name="fake-chat", attempts=1
+            )
+            policy = load_policy(workspace / "data") if result.get("ok") else {}
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["cases"], 6)
+        self.assertEqual(policy["case_mix"]["traps"], 4)
+        self.assertEqual(policy["case_mix"]["ordinary"], 2)
+        batch_prompts = [prompt for prompt in backend.calls if "batch" in prompt]
+        self.assertEqual(len(batch_prompts), 2)
+        for prompt in batch_prompts:
+            self.assertIn("2 trap cases", prompt)
+            self.assertIn("1 ordinary case", prompt)
 
 
 if __name__ == "__main__":

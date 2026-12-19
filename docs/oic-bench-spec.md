@@ -121,6 +121,9 @@ phone-width friendly.
 - Models differ in WHAT they exploit: some lean on precomputed rule text, some on structure with
   ids, some on nothing. The report must show per-model effects (ablation + key-sensitivity), never
   only aggregate winners.
+- A generated bed that repeats an adversarial trap inflates the always-escalate baseline: every trap
+  is a gold escalation. Use one case per trap and make every remaining case ordinary, and show the
+  mix next to the baseline.
 
 ## Acceptance criteria
 

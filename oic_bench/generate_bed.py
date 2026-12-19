@@ -386,7 +386,7 @@ def _write_bed(target: Path, data: dict[str, Any], replace: bool) -> None:
     policy["case_mix"] = case_mix(data["cases"])
     write_json(target / "policy.json", policy)
     for case in data["cases"]:
-        case_id = str(case["id"])
+        case_id = str(case["id"]).strip()
         if not CASE_ID_RE.fullmatch(case_id):
             raise ValueError(f"unsafe case id: {case_id!r}")
         write_json(cases_dir / f"{case_id}.json", case)
@@ -724,8 +724,13 @@ def generate_bed(
                 problem = _action_count_problem(
                     policy, action_count
                 ) or _case_count_problem(policy, data.get("cases") or [], case_count)
+            expected = (
+                _expected_case_count(policy, case_count)
+                if isinstance(policy, dict)
+                else prompt_cases
+            )
             errors = [problem] if problem else _validate_candidate(
-                data, case_count=prompt_cases
+                data, case_count=max(prompt_cases, expected)
             )
             if not errors:
                 _write_bed(workspace / "data", data, replace=replace)

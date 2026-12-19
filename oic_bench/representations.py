@@ -112,7 +112,7 @@ def _raw_chunks(case: dict[str, Any], records: list[dict[str, Any]]) -> list[dic
     for index, record in enumerate(records):
         text = _flat_payload(record) + " " + str(record.get("kind", ""))
         overlap = len(question_words & _keywords(text))
-        acquired = str(record.get("acquired_at", ""))
+        acquired = _acquired_key(record)
         ranked.append((overlap, acquired, index, record, text))
     ranked.sort(key=lambda item: (-item[0], item[1], item[2]), reverse=False)
     top = ranked[:8]

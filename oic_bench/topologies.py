@@ -368,8 +368,16 @@ def run_react(
             f"react-step-{step + 1}",
             "search-or-decide",
         )
-        # An ACTION is a search request, not a decision, even when the query
-        # itself contains an action name ("substitute", "reject", "escalate").
+        # Prefer an explicit JSON decision; an ACTION is a search request,
+        # not a decision, even when the query itself contains an action name.
+        data = _json_object(result.text)
+        if isinstance(data, dict) and data.get("decision"):
+            answer = {
+                "decision": str(data.get("decision")),
+                "rule": str(data.get("rule", "R-UNSPECIFIED")),
+            }
+            trace.annotate("decision")
+            break
         action = re.search(r"ACTION:\s*search\(\s*[\"']?(.+?)[\"']?\s*\)", result.text)
         if action:
             query = action.group(1)

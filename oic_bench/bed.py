@@ -48,7 +48,14 @@ def validate_policy(policy: dict[str, Any]) -> list[str]:
             f"policy declares {len(actions)} actions; the harness supports "
             f"{MIN_ACTIONS} to {MAX_ACTIONS}"
         )
-    for rule in policy.get("rules", []):
+    rules = policy.get("rules", [])
+    if not isinstance(rules, list):
+        problems.append("policy rules must be a list")
+        rules = []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            problems.append("policy rules must be objects")
+            continue
         rule_id = str(rule.get("id", "?"))
         decision = str(rule.get("decision", ""))
         if decision not in actions:
@@ -80,11 +87,15 @@ def validate_policy(policy: dict[str, Any]) -> list[str]:
                     )
         if "hypothetical" in when and not isinstance(when["hypothetical"], bool):
             problems.append(f"rule {rule_id}: hypothetical must be true or false")
-    default = str(policy.get("default_decision", ""))
-    if actions and default and default not in actions:
+    default = str(policy.get("default_decision") or "")
+    if actions and not default:
+        problems.append("policy has no default_decision")
+    elif actions and default not in actions:
         problems.append(f"default_decision {default!r} is not in actions")
-    escalation = str(policy.get("escalation_action", ""))
-    if actions and escalation and escalation not in actions:
+    escalation = str(policy.get("escalation_action") or "")
+    if actions and not escalation:
+        problems.append("policy has no escalation_action")
+    elif actions and escalation not in actions:
         problems.append(f"escalation_action {escalation!r} is not in actions")
     return problems
 
@@ -168,6 +179,20 @@ def validate_case(
             problems.append(
                 f"case {case['id']}: record {record_id} has an unreadable acquired_at"
             )
+    if "hypothetical" in case and not isinstance(case.get("hypothetical"), bool):
+        problems.append(f"case {case['id']}: hypothetical must be true or false")
+    adversarial = case.get("adversarial")
+    if adversarial is not None:
+        if not isinstance(adversarial, list):
+            problems.append(f"case {case['id']}: adversarial must be a list")
+        else:
+            unknown = [
+                str(item)
+                for item in adversarial
+                if str(item) not in ADVERSARIAL_TYPES and str(item) != "none"
+            ]
+            if unknown:
+                problems.append(f"case {case['id']}: unknown adversarial type(s) {unknown}")
     allowed = set(str(item) for item in (actions or ALLOWED_ACTIONS))
     forbidden = case.get("forbidden_decisions", [])
     if not isinstance(forbidden, list):
@@ -232,6 +257,7 @@ def gold_action_coverage(
     *,
     generated: bool | None = None,
     minimum: int | None = None,
+    key: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Count gold decisions per action and name the actions the bed never asks for.
 
@@ -264,7 +290,10 @@ def gold_action_coverage(
         "needless_escalations": len(cases),
     }
     try:
-        key = answer_key(cases, policy)["cases"]
+        resolved = key if isinstance(key, dict) else answer_key(cases, policy)
+        entries = resolved.get("cases") if isinstance(resolved, dict) else None
+        if not isinstance(entries, dict):
+            raise ValueError("key has no cases")
     except Exception:  # noqa: BLE001 - a malformed policy is reported elsewhere
         return {
             "minimum": minimum,
@@ -276,7 +305,7 @@ def gold_action_coverage(
             "escalation_baseline": escalation_baseline,
             "problems": ["gold coverage could not be computed: the policy is not valid"],
         }
-    for entry in key.values():
+    for entry in entries.values():
         decision = str(entry.get("decision"))
         counts[decision] = counts.get(decision, 0) + 1
     escalation_baseline["correct"] = counts.get(escalation, 0)
@@ -328,7 +357,10 @@ def validate_bed(
     required = set(policy.get("required_kinds", []))
     if not required:
         problems.append("policy has no required_kinds")
-    rule_ids = [rule.get("id") for rule in policy.get("rules", [])]
+    raw_rules = policy.get("rules", [])
+    rule_ids = [
+        rule.get("id") for rule in raw_rules if isinstance(rule, dict)
+    ] if isinstance(raw_rules, list) else []
     if len(rule_ids) != len(set(rule_ids)):
         problems.append("policy rule ids are not unique")
     policy_problems = validate_policy(policy)
@@ -715,8 +747,23 @@ def is_signed_record(record: dict[str, Any] | None) -> bool:
     )
 
 
+def gold_key_hash(key: dict[str, Any]) -> str:
+    """A stable hash of the decisions and rules a run actually scored against."""
+    payload = json.dumps(
+        {
+            "status": key.get("status"),
+            "cases": key.get("cases"),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
 def signed_gold_problem(
-    gold: dict[str, Any] | None, cases: list[dict[str, Any]]
+    gold: dict[str, Any] | None,
+    cases: list[dict[str, Any]],
+    policy: dict[str, Any] | None = None,
 ) -> str | None:
     """Why a signed key cannot be used for scoring, or ``None`` when it can."""
     if not isinstance(gold, dict):
@@ -747,6 +794,26 @@ def signed_gold_problem(
             return f"signed gold key entry {case_id} has no decision"
         if not str(entry.get("rule") or "").strip():
             return f"signed gold key entry {case_id} has no rule"
+        if policy is not None:
+            actions = {str(action) for action in policy.get("actions", [])}
+            decision = str(entry.get("decision") or "").strip()
+            if actions and decision not in actions:
+                return (
+                    f"signed gold key entry {case_id} has decision {decision!r}, "
+                    "which is not in the policy actions"
+                )
+            forbidden = entry.get("forbidden")
+            if forbidden is not None:
+                if not isinstance(forbidden, list):
+                    return (
+                        f"signed gold key entry {case_id} has non-list forbidden"
+                    )
+                unknown = [str(item) for item in forbidden if str(item) not in actions]
+                if unknown:
+                    return (
+                        f"signed gold key entry {case_id} has forbidden actions "
+                        f"not in the policy: {unknown}"
+                    )
     return None
 
 
@@ -767,7 +834,7 @@ def resolve_gold_key(
     """
     engine = answer_key(cases, policy)
     signed = load_signed_gold(data_dir)
-    problem = signed_gold_problem(signed, cases)
+    problem = signed_gold_problem(signed, cases, policy)
     if prefer_signed and problem is None and isinstance(signed, dict):
         entries = signed["cases"]
         merged: dict[str, Any] = {}
@@ -794,6 +861,7 @@ def resolve_gold_key(
         )
         return {
             "key": key,
+            "hash": gold_key_hash(key),
             "source": SIGNED_KEY_SOURCE,
             "status": "SIGNED",
             "path": "data/gold_key.json",
@@ -814,6 +882,7 @@ def resolve_gold_key(
         reason = "engine key used"
     return {
         "key": engine,
+        "hash": gold_key_hash(engine),
         "source": ENGINE_KEY_SOURCE,
         "status": str(engine.get("status") or "PROVISIONAL"),
         "path": "engine",

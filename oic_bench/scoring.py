@@ -10,8 +10,10 @@ from .bed import (
     answer_key,
     bed_fingerprint,
     gold_action_coverage,
+    is_signed_record,
     load_cases,
     load_policy,
+    load_signed_gold,
     resolve_gold_key,
 )
 from .groups import group_of
@@ -237,6 +239,7 @@ def _run_entry(
         "key_source": manifest.get("key_source") or "not recorded",
         "key_status": manifest.get("key_status") or "not recorded",
         "key_note": manifest.get("key_note") or "",
+        "key_hash": manifest.get("key_hash"),
         "context": manifest.get("context"),
         "topology": manifest.get("topology"),
         "status": manifest.get("status", "unknown"),
@@ -462,6 +465,23 @@ def _context_ranking(entries: list[dict[str, Any]], field: str) -> list[tuple[st
     return ranked
 
 
+def _signed_loss_matrix(workspace: Path) -> dict[str, Any] | None:
+    """Utility comes only from a signed matrix, own file or embedded in signed gold."""
+    path = workspace / "data" / "loss_matrix.json"
+    own = read_json(path) if path.is_file() else None
+    if isinstance(own, dict) and is_signed_record(own):
+        return own
+    gold = load_signed_gold(workspace / "data")
+    if not is_signed_record(gold):
+        return None
+    embedded = gold.get("loss_matrix") if isinstance(gold, dict) else None
+    if isinstance(embedded, dict):
+        if "actions" in embedded or "costs" in embedded:
+            return embedded
+        return {"actions": gold.get("actions"), "costs": embedded}
+    return None
+
+
 def summarize(workspace: Path) -> dict[str, Any]:
     data_dir = workspace / "data"
     cases = load_cases(data_dir)
@@ -472,9 +492,10 @@ def summarize(workspace: Path) -> dict[str, Any]:
     ws1_manifest: dict[str, Any] | None = None
     excluded_runs: list[dict[str, Any]] = []
     current_bed_hash = bed_fingerprint(cases, policy)
+    engine_key = resolve_gold_key(cases, policy, data_dir, prefer_signed=False)
+    signed_key = resolve_gold_key(cases, policy, data_dir, prefer_signed=True)
 
-    loss_path = data_dir / "loss_matrix.json"
-    loss = read_json(loss_path) if loss_path.is_file() else None
+    loss = _signed_loss_matrix(workspace)
     if results_dir.is_dir():
         for run_dir in sorted(results_dir.iterdir()):
             if not run_dir.is_dir():
@@ -487,21 +508,37 @@ def summarize(workspace: Path) -> dict[str, Any]:
             if manifest.get("phase") == "ws1":
                 ws1_manifest = manifest
                 continue
+            profile = str(manifest.get("profile") or "pilot")
+            expected_key_hash = (
+                signed_key["hash"]
+                if profile == "main" and signed_key.get("status") == "SIGNED"
+                else engine_key["hash"]
+            )
+            run_key_hash = manifest.get("key_hash")
             run_bed_hash = manifest.get("bed_hash")
             legacy_bed_too_large = (
                 not run_bed_hash
                 and int(manifest.get("case_count") or 0) > len(cases)
             )
-            if (run_bed_hash and run_bed_hash != current_bed_hash) or legacy_bed_too_large:
+            key_mismatch = bool(run_key_hash and run_key_hash != expected_key_hash)
+            if (
+                (run_bed_hash and run_bed_hash != current_bed_hash)
+                or legacy_bed_too_large
+                or key_mismatch
+            ):
                 excluded_runs.append(
                     {
                         "run_id": run_id,
                         "model": manifest.get("model"),
                         "context": manifest.get("context"),
                         "topology": manifest.get("topology"),
-                        "reason": "bed hash differs from the current bed"
-                        if run_bed_hash
-                        else "legacy run larger than the current bed",
+                        "reason": (
+                            "key hash differs from the current key"
+                            if key_mismatch
+                            else "bed hash differs from the current bed"
+                            if run_bed_hash
+                            else "legacy run larger than the current bed"
+                        ),
                     }
                 )
                 continue

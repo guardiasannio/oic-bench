@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any
 
 from .groups import GROUP_LABELS, GROUPS, group_of
-from .scoring import NO_ACTION_NAMES
 from .scoring import NO_ACTION_NAMES, missed_action_label
 from .topologies import TOPOLOGIES
 from .util import utc_now_iso, write_text
@@ -253,8 +252,12 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
     else:
         findings.append(
             {
-                "title": "Baseline floor was not measured",
-                "body": "Baseline rows are missing.",
+                "title": "No no-action floor is declared",
+                "body": (
+                    "The policy declares no no-action action and its default is the "
+                    "escalation action, so the do-nothing delta is not measured. "
+                    "Baseline rows may still be present."
+                ),
             }
         )
 
@@ -434,7 +437,7 @@ def _advantage_table(summary: dict[str, Any]) -> str:
             f"<td>{_fmt_rate(decision_rule.get(context))}</td>"
             f"<td>{_fmt_rate(rule.get(context))}</td>"
             f"<td>{_fmt_rate(safe.get(context))}</td>"
-            f"<td>{'not measured' if floor is None else f'{(correct.get(context, 0.0) - floor) * 100:+.1f} pp'}</td>"
+            f"<td>{'not measured' if floor is None or correct.get(context) is None else f'{(correct.get(context, 0.0) - floor) * 100:+.1f} pp'}</td>"
             "</tr>"
         )
     return (
@@ -523,7 +526,7 @@ def _floor_action(policy: dict[str, Any]) -> str | None:
     actions = [str(action) for action in policy.get("actions", [])]
     escalation = str(policy.get("escalation_action", "escalate"))
     for action in actions:
-        if action in NO_ACTION_NAMES:
+        if action != escalation and action in NO_ACTION_NAMES:
             return action
     default = str(policy.get("default_decision") or "")
     if default and default != escalation:

@@ -186,7 +186,16 @@ class PolicyActionRangeTests(unittest.TestCase):
         for count in (2, 3, 4, 5):
             with self.subTest(count=count):
                 actions = [f"action-{index}" for index in range(count)]
-                self.assertEqual(validate_policy({"actions": actions}), [])
+                self.assertEqual(
+                    validate_policy(
+                        {
+                            "actions": actions,
+                            "default_decision": actions[0],
+                            "escalation_action": actions[-1],
+                        }
+                    ),
+                    [],
+                )
 
     def test_one_and_six_actions_are_rejected(self) -> None:
         for count in (1, 6):
@@ -204,10 +213,12 @@ class PolicyActionRangeTests(unittest.TestCase):
         )
         self.assertTrue(any("escalation_action" in problem for problem in problems))
 
-    def test_a_policy_without_escalation_action_still_validates(self) -> None:
+    def test_a_policy_without_escalation_action_is_rejected(self) -> None:
         policy = load_policy(ROOT / "data")
-        self.assertNotIn("escalation_action", policy)
-        self.assertEqual(validate_policy(policy), [])
+        policy.pop("escalation_action", None)
+        self.assertTrue(
+            any("escalation_action" in problem for problem in validate_policy(policy))
+        )
 
 
 if __name__ == "__main__":

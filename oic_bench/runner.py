@@ -155,6 +155,7 @@ def execute_run(
     timeout: float | None = None,
     retry_timeout: float = DEFAULT_RETRY_TIMEOUT,
     profile: str = "pilot",
+    tracker: CostTracker | None = None,
 ) -> dict[str, Any]:
     workspace = workspace.resolve()
     data_dir = workspace / "data"
@@ -177,7 +178,13 @@ def execute_run(
     run_dir = _unique_run_dir(results, run_id)
     run_dir.mkdir(parents=True, exist_ok=False)
 
-    tracker = CostTracker(cap_usd=cap_usd)
+    tracker = tracker or CostTracker(cap_usd=cap_usd)
+    if tracker.spent_usd >= tracker.cap_usd:
+        raise BudgetExceeded(
+            f"hard cost cap reached before this cell: spent ${tracker.spent_usd:.4f} "
+            f">= ${tracker.cap_usd:.4f}"
+        )
+    cell_start_usd = tracker.spent_usd
     config = dict(model_config)
     if timeout is not None:
         config["timeout"] = float(timeout)
@@ -405,7 +412,7 @@ def execute_run(
         "technical_repeat_fraction": float(technical_fraction or 0.0),
         "technical_repeat_cases": technical_ids,
         "cap_usd": cap_usd,
-        "cost_usd": round(tracker.spent_usd, 8),
+        "cost_usd": round(tracker.spent_usd - cell_start_usd, 8),
         "fingerprint": harness_fingerprint(CODE_ROOT, data_dir),
         "git_commit": git_commit(CODE_ROOT),
         "started_at": started_at,
@@ -568,7 +575,9 @@ def run_ws2(
     technical_fraction: float = 0.0,
     timeout: float | None = None,
     profile: str = "pilot",
+    tracker: CostTracker | None = None,
 ) -> list[dict[str, Any]]:
+    tracker = tracker or CostTracker(cap_usd=cap_usd)
     manifests = []
     for config in _selected_models(workspace, model_names, groups, disabled_groups):
         for context in REPRESENTATIONS:
@@ -584,6 +593,7 @@ def run_ws2(
                     technical_fraction=technical_fraction,
                     timeout=timeout,
                     profile=profile,
+                    tracker=tracker,
                 )
             )
     return manifests
@@ -611,7 +621,9 @@ def run_ws3(
     technical_fraction: float = 0.0,
     timeout: float | None = None,
     profile: str = "pilot",
+    tracker: CostTracker | None = None,
 ) -> list[dict[str, Any]]:
+    tracker = tracker or CostTracker(cap_usd=cap_usd)
     context = context or best_context(workspace)
     selected_topologies = _topology_set(topologies)
     manifests = []
@@ -630,6 +642,7 @@ def run_ws3(
                     technical_fraction=technical_fraction,
                     timeout=timeout,
                     profile=profile,
+                    tracker=tracker,
                 )
             )
     return manifests
@@ -670,7 +683,9 @@ def run_ws4(
     technical_fraction: float = 0.0,
     timeout: float | None = None,
     profile: str = "pilot",
+    tracker: CostTracker | None = None,
 ) -> list[dict[str, Any]]:
+    tracker = tracker or CostTracker(cap_usd=cap_usd)
     context = context or best_context(workspace)
     configs, notes = _ws4_configs(
         _selected_models(workspace, model_names, groups, disabled_groups)
@@ -690,6 +705,7 @@ def run_ws4(
                 technical_fraction=technical_fraction,
                 timeout=timeout,
                 profile=profile,
+                tracker=tracker,
             )
         )
     return manifests
@@ -705,7 +721,9 @@ def run_ablation(
     technical_fraction: float = 0.0,
     timeout: float | None = None,
     profile: str = "pilot",
+    tracker: CostTracker | None = None,
 ) -> list[dict[str, Any]]:
+    tracker = tracker or CostTracker(cap_usd=cap_usd)
     config = _selected_models(workspace, model_names, groups, disabled_groups)[0]
     return [
         execute_run(
@@ -722,6 +740,7 @@ def run_ablation(
             technical_fraction=technical_fraction,
             timeout=timeout,
             profile=profile,
+            tracker=tracker,
         ),
         execute_run(
             workspace,
@@ -737,6 +756,7 @@ def run_ablation(
             technical_fraction=technical_fraction,
             timeout=timeout,
             profile=profile,
+            tracker=tracker,
         ),
     ]
 
@@ -751,7 +771,9 @@ def run_placebo(
     technical_fraction: float = 0.0,
     timeout: float | None = None,
     profile: str = "pilot",
+    tracker: CostTracker | None = None,
 ) -> list[dict[str, Any]]:
+    tracker = tracker or CostTracker(cap_usd=cap_usd)
     config = _selected_models(workspace, model_names, groups, disabled_groups)[0]
     manifests = []
     for context in REPRESENTATIONS:
@@ -772,6 +794,7 @@ def run_placebo(
                 technical_fraction=technical_fraction,
                 timeout=timeout,
                 profile=profile,
+                tracker=tracker,
             )
         )
     return manifests
@@ -875,7 +898,9 @@ def run_full(
     technical_fraction: float = 0.0,
     timeout: float | None = None,
     profile: str = "pilot",
+    tracker: CostTracker | None = None,
 ) -> list[dict[str, Any]]:
+    tracker = tracker or CostTracker(cap_usd=cap_usd)
     """Every context x every topology x every selected model.
 
     This is the full matrix the report's model x topology table needs. A
@@ -922,6 +947,7 @@ def run_full(
                 technical_fraction=technical_fraction,
                 timeout=timeout,
                 profile=profile,
+                tracker=tracker,
             )
         )
     return manifests
@@ -948,6 +974,7 @@ def run_all(
 
         init_workspace(workspace)
     del accepted
+    tracker = CostTracker(cap_usd=cap_usd)
 
     all_configs = load_model_configs(workspace)
     primary_models, primary_skipped = _select_models(workspace, model_names)
@@ -1015,6 +1042,7 @@ def run_all(
             _names(primary_models),
             repeats=repeats,
             cap_usd=cap_usd,
+            tracker=tracker,
             technical_fraction=design_info["repeat_fraction"],
             timeout=timeout,
             profile=design_info["profile"],
@@ -1029,6 +1057,7 @@ def run_all(
                 model_names=_names(study_models),
                 repeats=repeats,
                 cap_usd=cap_usd,
+                tracker=tracker,
                 fraction=fraction,
                 topologies=design_info["topologies"],
                 technical_fraction=design_info["repeat_fraction"],
@@ -1044,6 +1073,7 @@ def run_all(
                 context,
                 repeats=repeats,
                 cap_usd=cap_usd,
+                tracker=tracker,
                 topologies=design_info["topologies"],
                 technical_fraction=design_info["repeat_fraction"],
                 timeout=timeout,
@@ -1057,6 +1087,7 @@ def run_all(
                 context,
                 repeats=repeats,
                 cap_usd=cap_usd,
+                tracker=tracker,
                 technical_fraction=design_info["repeat_fraction"],
                 timeout=timeout,
                 profile=design_info["profile"],
@@ -1068,6 +1099,7 @@ def run_all(
             _names(primary_models),
             repeats=repeats,
             cap_usd=cap_usd,
+            tracker=tracker,
             technical_fraction=design_info["repeat_fraction"],
             timeout=timeout,
             profile=design_info["profile"],
@@ -1079,6 +1111,7 @@ def run_all(
             _names(primary_models),
             repeats=repeats,
             cap_usd=cap_usd,
+            tracker=tracker,
             technical_fraction=design_info["repeat_fraction"],
             timeout=timeout,
             profile=design_info["profile"],

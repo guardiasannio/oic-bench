@@ -396,6 +396,7 @@ def main(argv: list[str] | None = None) -> int:
             key_env=key_env,
             project=project,
             credential=credential,
+            preserve_models=(root / "models.json").is_file(),
             skip_verify=args.skip_verify,
             yes=True,
         )

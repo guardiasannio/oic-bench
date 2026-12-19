@@ -429,9 +429,14 @@ class SignedKeyScoringTests(unittest.TestCase):
     def _flip_one_case(self, workspace: Path) -> tuple[str, str]:
         gold_path = workspace / "data" / "gold_key.json"
         gold = json.loads(gold_path.read_text(encoding="utf-8"))
-        case_id = sorted(gold["cases"])[0]
-        original = str(gold["cases"][case_id]["decision"])
-        flipped = "escalate" if original != "escalate" else "no_intervention"
+        # Flip an escalation case to an action that keeps at least two gold
+        # cases per action, so the coverage precondition still passes.
+        case_id = next(
+            case
+            for case, entry in sorted(gold["cases"].items())
+            if str(entry.get("decision")) == "escalate"
+        )
+        flipped = "intervene"
         gold["cases"][case_id] = {"decision": flipped, "rule": "R-EXPERT"}
         gold_path.write_text(json.dumps(gold, indent=2), encoding="utf-8")
         return case_id, flipped

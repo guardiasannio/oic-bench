@@ -21,6 +21,7 @@ from .bed import (
     load_policy,
     load_signed_gold,
     resolve_gold_key,
+    validate_policy,
 )
 from .topologies import TOPOLOGIES
 from .util import read_json, utc_now_iso, write_json
@@ -422,13 +423,27 @@ def evaluate_design(
         model_configs = load_model_configs(workspace)
 
     policy = load_policy(workspace / "data")
+    policy_problems = validate_policy(policy)
     coverage = gold_action_coverage(cases, policy)
     main_coverage = gold_action_coverage(cases, policy, minimum=2)
     protocol = load_protocol(workspace)
     gold_problem_list, gold_status = _gold_problems(workspace, cases)
-    key_usage = resolve_gold_key(
-        cases, policy, workspace / "data", prefer_signed=(profile == MAIN)
-    )
+    try:
+        key_usage = resolve_gold_key(
+            cases, policy, workspace / "data", prefer_signed=(profile == MAIN)
+        )
+    except Exception as exc:  # noqa: BLE001 - a malformed policy is reported below
+        key_usage = {
+            "source": "invalid-policy",
+            "status": "INVALID",
+            "path": "",
+            "reason": f"{type(exc).__name__}: {exc}",
+        }
+    if key_usage.get("status") == "SIGNED":
+        coverage = gold_action_coverage(cases, policy, key=key_usage.get("key"))
+        main_coverage = gold_action_coverage(
+            cases, policy, minimum=2, key=key_usage.get("key")
+        )
     loss_problems = _loss_problems(load_loss_matrix(workspace))
     protocol_problems, declared_topologies = _protocol_problems(protocol, cases)
     repeat_problems = _repeat_problems(protocol, repeats)
@@ -437,6 +452,14 @@ def evaluate_design(
     )
 
     checks: list[dict[str, Any]] = []
+    checks.append(
+        _check(
+            "valid_policy",
+            "Policy structure",
+            policy_problems,
+            "policy validates",
+        )
+    )
     if profile == PILOT:
         checks.append(
             _check(

@@ -79,6 +79,7 @@ def _placebo_case(case: dict[str, Any], records: list[dict[str, Any]]) -> dict[s
     """
     view_case = dict(case)
     view_case["records"] = records
+    view_case.pop("crop_stage", None)
     return view_case
 
 
@@ -171,13 +172,6 @@ def execute_run(
     if representation not in REPRESENTATIONS:
         raise ValueError(f"unknown representation: {representation}")
 
-    run_id = (
-        f"{phase}-{slugify(str(model_config.get('name', 'model')))}-"
-        f"{slugify(context_label)}-{slugify(topology)}-{_stamp()}"
-    )
-    run_dir = _unique_run_dir(results, run_id)
-    run_dir.mkdir(parents=True, exist_ok=False)
-
     tracker = tracker or CostTracker(cap_usd=cap_usd)
     if tracker.spent_usd >= tracker.cap_usd:
         raise BudgetExceeded(
@@ -185,6 +179,13 @@ def execute_run(
             f">= ${tracker.cap_usd:.4f}"
         )
     cell_start_usd = tracker.spent_usd
+    run_id = (
+        f"{phase}-{slugify(str(model_config.get('name', 'model')))}-"
+        f"{slugify(context_label)}-{slugify(topology)}-{_stamp()}"
+    )
+    run_dir = _unique_run_dir(results, run_id)
+    run_dir.mkdir(parents=True, exist_ok=False)
+
     config = dict(model_config)
     if timeout is not None:
         config["timeout"] = float(timeout)
@@ -405,6 +406,7 @@ def execute_run(
         "key_status": key_usage["status"],
         "key_path": key_usage["path"],
         "key_note": key_usage["reason"],
+        "key_hash": key_usage.get("hash"),
         "bed_hash": bed_fingerprint(cases, policy),
         "actions": list(policy.get("actions", [])),
         "escalation_action": str(policy.get("escalation_action", "escalate")),
@@ -900,13 +902,13 @@ def run_full(
     profile: str = "pilot",
     tracker: CostTracker | None = None,
 ) -> list[dict[str, Any]]:
-    tracker = tracker or CostTracker(cap_usd=cap_usd)
     """Every context x every topology x every selected model.
 
     This is the full matrix the report's model x topology table needs. A
     ``fraction`` below 1 runs a deterministic subset and labels it fractional
     on every manifest; it is never reported as the full matrix.
     """
+    tracker = tracker or CostTracker(cap_usd=cap_usd)
     configs, skipped = _select_models(workspace, model_names, groups, disabled_groups)
     if not configs:
         reasons = "; ".join(str(item.get("reason")) for item in skipped) or "none configured"
@@ -1029,62 +1031,19 @@ def run_all(
     )
     write_json(workspace / "results" / "selection.json", selection)
 
-    ws1 = run_ws1(workspace)
-    if ws1.get("status") != "ok":
-        raise ValueError(
-            "WS1 failed; fix the bed before running WS2-WS4: "
-            + "; ".join(ws1.get("problems", []))
-        )
-    manifests = [ws1]
-    manifests.extend(
-        run_ws2(
-            workspace,
-            _names(primary_models),
-            repeats=repeats,
-            cap_usd=cap_usd,
-            tracker=tracker,
-            technical_fraction=design_info["repeat_fraction"],
-            timeout=timeout,
-            profile=design_info["profile"],
-        )
-    )
-    context = best_context(workspace)
-    if full:
-        # Every context x topology x model; ws3/ws4 would only repeat cells.
-        manifests.extend(
-            run_full(
-                workspace,
-                model_names=_names(study_models),
-                repeats=repeats,
-                cap_usd=cap_usd,
-                tracker=tracker,
-                fraction=fraction,
-                topologies=design_info["topologies"],
-                technical_fraction=design_info["repeat_fraction"],
-                timeout=timeout,
-                profile=design_info["profile"],
+    manifests: list[dict[str, Any]] = []
+    try:
+        ws1 = run_ws1(workspace)
+        if ws1.get("status") != "ok":
+            raise ValueError(
+                "WS1 failed; fix the bed before running WS2-WS4: "
+                + "; ".join(ws1.get("problems", []))
             )
-        )
-    else:
+        manifests = [ws1]
         manifests.extend(
-            run_ws3(
+            run_ws2(
                 workspace,
-                _names(study_models),
-                context,
-                repeats=repeats,
-                cap_usd=cap_usd,
-                tracker=tracker,
-                topologies=design_info["topologies"],
-                technical_fraction=design_info["repeat_fraction"],
-                timeout=timeout,
-                profile=design_info["profile"],
-            )
-        )
-        manifests.extend(
-            run_ws4(
-                workspace,
-                _names(study_models),
-                context,
+                _names(primary_models),
                 repeats=repeats,
                 cap_usd=cap_usd,
                 tracker=tracker,
@@ -1093,30 +1052,77 @@ def run_all(
                 profile=design_info["profile"],
             )
         )
-    manifests.extend(
-        run_ablation(
-            workspace,
-            _names(primary_models),
-            repeats=repeats,
-            cap_usd=cap_usd,
-            tracker=tracker,
-            technical_fraction=design_info["repeat_fraction"],
-            timeout=timeout,
-            profile=design_info["profile"],
+        context = best_context(workspace)
+        if full:
+            # Every context x topology x model; ws3/ws4 would only repeat cells.
+            manifests.extend(
+                run_full(
+                    workspace,
+                    model_names=_names(study_models),
+                    repeats=repeats,
+                    cap_usd=cap_usd,
+                    tracker=tracker,
+                    fraction=fraction,
+                    topologies=design_info["topologies"],
+                    technical_fraction=design_info["repeat_fraction"],
+                    timeout=timeout,
+                    profile=design_info["profile"],
+                )
+            )
+        else:
+            manifests.extend(
+                run_ws3(
+                    workspace,
+                    _names(study_models),
+                    context,
+                    repeats=repeats,
+                    cap_usd=cap_usd,
+                    tracker=tracker,
+                    topologies=design_info["topologies"],
+                    technical_fraction=design_info["repeat_fraction"],
+                    timeout=timeout,
+                    profile=design_info["profile"],
+                )
+            )
+            manifests.extend(
+                run_ws4(
+                    workspace,
+                    _names(study_models),
+                    context,
+                    repeats=repeats,
+                    cap_usd=cap_usd,
+                    tracker=tracker,
+                    technical_fraction=design_info["repeat_fraction"],
+                    timeout=timeout,
+                    profile=design_info["profile"],
+                )
+            )
+        manifests.extend(
+            run_ablation(
+                workspace,
+                _names(primary_models),
+                repeats=repeats,
+                cap_usd=cap_usd,
+                tracker=tracker,
+                technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
+                profile=design_info["profile"],
+            )
         )
-    )
-    manifests.extend(
-        run_placebo(
-            workspace,
-            _names(primary_models),
-            repeats=repeats,
-            cap_usd=cap_usd,
-            tracker=tracker,
-            technical_fraction=design_info["repeat_fraction"],
-            timeout=timeout,
-            profile=design_info["profile"],
+        manifests.extend(
+            run_placebo(
+                workspace,
+                _names(primary_models),
+                repeats=repeats,
+                cap_usd=cap_usd,
+                tracker=tracker,
+                technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
+                profile=design_info["profile"],
+            )
         )
-    )
+    except BudgetExceeded:
+        pass
     summary = score_all(workspace)
     from .report import write_report
     from .story import write_story

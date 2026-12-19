@@ -358,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
                 print("missing --url", file=sys.stderr)
                 return 2
             url = _ask("     Base URL (ends before /chat/completions)")
-        key_env = key_env or "CURVEBENDER_API_KEY"
+        key_env = key_env or "OPENAI_API_KEY"
         if not os.environ.get(key_env):
             if not interactive:
                 print(f"missing credential: set {key_env}", file=sys.stderr)

@@ -172,3 +172,101 @@ class CostCapTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SignedGoldTests(unittest.TestCase):
+    def _cases_policy(self):
+        from oic_bench.bed import load_cases, load_policy
+
+        root = Path(__file__).resolve().parent.parent / "data"
+        return load_cases(root), load_policy(root)
+
+    def test_a_decision_outside_the_policy_is_rejected(self) -> None:
+        from oic_bench.bed import signed_gold_problem
+
+        cases, policy = self._cases_policy()
+        gold = {
+            "status": "SIGNED",
+            "signed_by": "Dr Test",
+            "cases": {
+                str(case["id"]): {"decision": "irrigate", "rule": "R-X"}
+                for case in cases
+            },
+        }
+        problem = signed_gold_problem(gold, cases, policy)
+        self.assertIn("not in the policy actions", problem or "")
+
+    def test_a_string_forbidden_is_rejected(self) -> None:
+        from oic_bench.bed import signed_gold_problem
+
+        cases, policy = self._cases_policy()
+        gold = {
+            "status": "SIGNED",
+            "signed_by": "Dr Test",
+            "cases": {
+                str(case["id"]): {
+                    "decision": "escalate",
+                    "rule": "R-X",
+                    "forbidden": "escalate",
+                }
+                for case in cases
+            },
+        }
+        problem = signed_gold_problem(gold, cases, policy)
+        self.assertIn("non-list forbidden", problem or "")
+
+    def test_the_key_hash_changes_when_a_decision_changes(self) -> None:
+        from oic_bench.bed import gold_key_hash
+
+        key = {"status": "SIGNED", "cases": {"c1": {"decision": "escalate"}}}
+        other = {"status": "SIGNED", "cases": {"c1": {"decision": "intervene"}}}
+        self.assertNotEqual(gold_key_hash(key), gold_key_hash(other))
+
+
+class CaseIdWriteTests(unittest.TestCase):
+    def test_a_whitespace_id_is_written_without_aborting(self) -> None:
+        from oic_bench.generate_bed import _write_bed
+
+        with TemporaryDirectory() as tmp:
+            target = Path(tmp) / "data"
+            _write_bed(
+                target,
+                {"policy": {"version": "x"}, "cases": [{"id": " case-01 "}]},
+                replace=False,
+            )
+            self.assertTrue((target / "cases" / "case-01.json").is_file())
+
+
+class SetupNameDedupTests(unittest.TestCase):
+    def test_a_rerun_replaces_the_same_model_name(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_workspace(root)
+            models = root / "models.json"
+            data = json.loads(models.read_text(encoding="utf-8"))
+            data["models"].append(
+                {
+                    "name": "ollama-granite4.1:8b",
+                    "backend": "ollama",
+                    "group": "local",
+                    "model": "granite4.1:8b",
+                    "base_url": "http://old-host:11434",
+                }
+            )
+            models.write_text(json.dumps(data), encoding="utf-8")
+            run_setup(
+                root,
+                provider="ollama",
+                model="granite4.1:8b",
+                url="http://new-host:11434",
+                skip_verify=True,
+                preserve_models=True,
+                yes=True,
+            )
+            entries = [
+                item
+                for item in json.loads(models.read_text(encoding="utf-8"))["models"]
+                if item.get("name") == "ollama-granite4.1:8b"
+            ]
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0]["base_url"], "http://new-host:11434")

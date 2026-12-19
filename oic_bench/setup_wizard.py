@@ -102,6 +102,8 @@ def _write_models(
                 continue
             if _model_identity(item) == wanted:
                 continue
+            if str(item.get("name")) == str(config.get("name")):
+                continue
             models.append(dict(item))
     if config:
         models.append(config)

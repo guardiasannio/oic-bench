@@ -21,9 +21,9 @@ result.
 
 ## For the OIC team — one script, three answers
 
-A silent walkthrough is in `media/oic-bench-team-walkthrough.mp4` (captions on screen).
-
 You need Python 3.10+ and one model endpoint. Nothing else is required.
+
+A silent walkthrough is in `media/oic-bench-team-walkthrough.mp4` (captions on screen).
 
 ```bash
 git clone --branch gift https://github.com/guardiasannio/oic-bench.git
@@ -138,50 +138,52 @@ model may need several attempts; use a strong model for a first draft and review
 ### Pilot and main design profiles
 
 Both `oic-bench all` and `python3 run.py` choose a design profile. The default is **pilot**, which
-is explicitly exploratory. **Main** is opt-in and is refused unless its inputs are present and
-consistent. On a TTY, the command asks which profile to use; `--design pilot|main` answers without
-a prompt.
+is explicitly exploratory. **Main** is opt-in: it runs when the required inputs are present, and it
+lists the recommended inputs that are missing instead of refusing the study. On a TTY, the command
+asks which profile to use; `--design pilot|main` answers without a prompt.
 
 ```bash
 oic-bench all --yes --design pilot                 # default: any declared case count
-oic-bench all --yes --design main                  # refuses if a precondition is missing
-oic-bench all --yes --design main --force-main     # runs, labelled "main with unmet preconditions"
+oic-bench all --yes --design main                  # 200+ cases; advisory gaps are labelled
+oic-bench all --yes --design main --force-main     # runs despite a required gap
 python3 run.py --design main                       # same rules for the team entrypoint
 ```
 
 A **pilot** run accepts any declared case count, a `PROVISIONAL` gold key, all nine topologies,
 selectable provider groups, and 1–5 temperature-0 technical repeats. Its report says
-`pilot (exploratory)` and never claims the confirmatory main design.
+`pilot (exploratory)`.
 
-A **main** run requires all of the following. Missing inputs are listed one by one, and the run is
-refused rather than silently relabelled:
+A **main** run **requires**:
 
-- **Sample.** At least 200 independent cases, or a pre-registered `n_cases` equal to the bed size
-  plus a `power_analysis`. The report states the sample limit either way.
-- **Signed gold key.** `data/gold_key.json` with `status: SIGNED`, a named `signed_by` (or
-  `signature`), and a `cases` object covering every case with a `decision` and a `rule`.
-  `PROVISIONAL` is not accepted for main.
-- **Signed loss matrix.** `data/loss_matrix.json` with `status: SIGNED`, a named `signed_by`,
-  `actions`, and `costs` with a non-negative number for every actual × predicted action pair. It may
-  also be embedded in the signed gold key as `loss_matrix`.
-- **Model manifest.** `data/model_manifest.json` with one entry per selected model and the fields
-  `family`, `size`, `total_parameters`, `active_parameters`, `checkpoint`, and
-  `quantization.local`. The report does not claim causal effects beyond this manifest.
-- **Pre-registered protocol.** `prereg/protocol.json` with `status: PRE-REGISTERED`, the hypotheses
-  `h1` (context), `h2` (scale association), `h3` (combination), an `analysis_plan`, the
-  pre-registered `topologies`, and `technical_repeats: {"primary": 1, "fraction": 0.1}` (about 10%;
-  5%–20% is accepted). The topology set must be the three required topologies
-  (`single_call`, `plan_execute`, `verifier`) or be explicitly declared with
-  `topologies_explicit: true`.
-- **Temperature and repeats.** Temperature stays `0.0`: one primary repeat per case plus the
-  declared technical-repeat subset.
+- **Sample.** At least 200 cases, or a pre-registered `n_cases` equal to the bed size plus a
+  `power_analysis`.
+- **Action coverage.** Every declared action is a gold decision at least twice (or the policy
+  declares it `unsupported_actions`).
 
-A main run scores against the signed key's `decision` and `rule` for every case; a pilot keeps the
-engine's `PROVISIONAL` key. Each run manifest records the key it actually used (`key_source`,
-`key_status`, `key_path`, `key_note`), and `results/summary.json` reports the aggregate. The `KEY:`
-badge follows the runs, not the precondition checklist, so a confirmatory label cannot sit on
-engine-key scores; a mix of keys is reported as mixed and unrecorded provenance is never upgraded to
-`signed`.
+A main run **recommends, but does not require**:
+
+- **Signed gold key.** `data/gold_key.json` with `status: SIGNED` and a named `signed_by`, covering
+  every case with a `decision` in the policy actions and a `rule`. Without it the run scores against
+  the engine's `PROVISIONAL` key.
+- **Signed loss matrix.** `data/loss_matrix.json` (or embedded in the signed gold key) with
+  `actions` and `costs` for every actual × predicted action pair. Without it utility is not measured.
+- **Model manifest.** `data/model_manifest.json` with `family`, `size`, `total_parameters`,
+  `active_parameters`, `checkpoint` and `quantization.local` per selected model.
+- **Pre-registered protocol.** `prereg/protocol.json` with `status: PRE-REGISTERED`, `h1`, `h2`,
+  `h3`, an `analysis_plan`, the topologies and `technical_repeats: {"primary": 1, "fraction": 0.1}`.
+- **Topologies and repeats.** Three declared topologies or an explicit set; one primary repeat plus
+  about 10% technical repeats at `0.0`.
+
+A main run with every input is labelled **confirmatory**. A main run with 200+ cases but one or more
+missing recommended inputs is labelled **main study (advisory gaps)**: it runs, the report lists the
+gaps, and it does not claim confirmatory status. A missing required input refuses the run unless
+`--force-main` is given, and then the label is **main with unmet preconditions**.
+
+A main run scores against the signed key when one is present and usable; otherwise it scores against
+the engine's `PROVISIONAL` key. Each run manifest records the key it actually used (`key_source`,
+`key_status`, `key_path`, `key_note`, `key_hash`), and `results/summary.json` reports the aggregate.
+The `KEY:` badge follows the runs, not the precondition checklist; a mix of keys is reported as
+`MIXED` and unrecorded provenance is never upgraded to `signed`.
 
 Every report — pilot, confirmatory, or forced main — includes the design profile, the full
 precondition checklist with unmet items, the sample/saturation limits, the enabled and disabled

@@ -568,6 +568,7 @@ def evaluate_design(
                 "Signed gold key (not PROVISIONAL)",
                 gold_problem_list,
                 f"{gold_status} signed gold key covers {len(cases)} cases",
+                required=False,
             )
         )
         checks.append(
@@ -584,6 +585,7 @@ def evaluate_design(
                 "Signed loss matrix",
                 loss_problems,
                 "signed loss matrix covers the declared actions",
+                required=False,
             )
         )
         checks.append(
@@ -592,6 +594,7 @@ def evaluate_design(
                 "Model manifest: family, size, parameters, checkpoint, local quantization",
                 model_problems,
                 f"manifest describes {len(model_configs)} selected model(s)",
+                required=False,
             )
         )
         prereg_problems = [
@@ -608,6 +611,7 @@ def evaluate_design(
                 "Pre-registered protocol: H1 context, H2 scale, H3 combination, analysis plan",
                 prereg_problems,
                 "PRE-REGISTERED protocol declares H1, H2, H3 and the analysis plan",
+                required=False,
             )
         )
         topology_problems = [
@@ -625,6 +629,7 @@ def evaluate_design(
                 "Three pre-registered topologies or an explicit set",
                 topology_problems,
                 f"declared topologies: {', '.join(declared_topologies)}",
+                required=False,
             )
         )
         checks.append(
@@ -633,6 +638,7 @@ def evaluate_design(
                 "1 primary repeat + about 10% technical repeats at T=0",
                 repeat_problems,
                 "temperature 0.0, 1 primary repeat plus the declared ~10% subset",
+                required=False,
             )
         )
         topologies = []
@@ -654,13 +660,22 @@ def evaluate_design(
         for check in checks
         if check["required"] and not check["ok"]
     ]
+    advisory = [
+        {"id": check["id"], "detail": check["detail"]}
+        for check in checks
+        if not check["required"] and not check["ok"]
+    ]
+    if profile == PILOT:
+        status = "pilot (exploratory)"
+    elif unmet:
+        status = "main with unmet preconditions"
+    elif advisory:
+        status = "main study (advisory gaps)"
+    else:
+        status = "confirmatory"
     return {
         "profile": profile,
-        "status": (
-            "pilot (exploratory)"
-            if profile == PILOT
-            else ("confirmatory" if not unmet else "main with unmet preconditions")
-        ),
+        "status": status,
         "forced": False,
         "gold_status": gold_status,
         "key_source": key_usage["source"],
@@ -673,6 +688,7 @@ def evaluate_design(
         "topologies": topologies,
         "preconditions": checks,
         "unmet": unmet,
+        "advisory": advisory,
     }
 
 

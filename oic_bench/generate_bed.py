@@ -21,6 +21,8 @@ from .backends import (
     load_model_configs,
     make_backend,
 )
+BATCHED_CASE_THRESHOLD = 24
+
 from .bed import (
     MAX_ACTIONS,
     MIN_ACTIONS,
@@ -654,6 +656,19 @@ def generate_bed(
     if str(config.get("backend")) == "stub":
         raise ValueError("the stub cannot generate a bed; configure a real model with `oic-bench setup`")
     backend = make_backend(config, workspace, CostTracker(cap_usd=cap_usd))
+    # A single reply cannot hold a large bed. Above this size, always write the
+    # policy first and fill the cases in small batches, whatever the backend.
+    if int(case_count) > BATCHED_CASE_THRESHOLD:
+        return _generate_batched(
+            backend,
+            description,
+            workspace,
+            attempts,
+            replace,
+            config,
+            case_count=case_count,
+            action_count=action_count,
+        )
     prompt_cases = max(case_count, required_case_count(action_count or 3))
     schema = SCHEMA.replace("6 cases", f"{prompt_cases} cases").replace(
         "six cases", f"{prompt_cases} cases"

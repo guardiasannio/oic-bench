@@ -672,6 +672,11 @@ def _design_html(summary: dict[str, Any]) -> str:
             "it is a direction, not a confirmatory estimate, and no power analysis is "
             "claimed. "
         )
+    elif status.startswith("main study"):
+        limits = (
+            f"Main study at N={case_count} cases. {saturation}Advisory gaps are listed "
+            "in the checklist; this run is not confirmatory. "
+        )
     elif status == "confirmatory":
         limits = (
             f"Confirmatory at N={case_count} cases. {saturation}Inference stays inside "
@@ -1095,6 +1100,17 @@ def render_html(summary: dict[str, Any]) -> str:
         key_caveat = (
             "<li><strong>The key is signed</strong> by a named domain expert, but a "
             "signed key remains one expert's judgment, not ground truth.</li>"
+        )
+    elif design_status.startswith("main study"):
+        design_claim = (
+            "<li><strong>This is a main study with advisory gaps.</strong> It uses the "
+            "declared case count but not every recommended input (signed key, loss "
+            "matrix, model manifest, pre-registration). It is not confirmatory.</li>"
+        )
+        key_caveat = (
+            "<li><strong>The main study is not confirmatory.</strong> The key badge "
+            "follows the key actually used; advisory gaps are listed in the design "
+            "checklist.</li>"
         )
     elif design_status == "main with unmet preconditions":
         design_claim = (

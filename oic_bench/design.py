@@ -15,7 +15,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .bed import gold_action_coverage, load_policy, load_signed_gold
+from .bed import (
+    gold_action_coverage,
+    is_signed_record,
+    load_policy,
+    load_signed_gold,
+    resolve_gold_key,
+)
 from .topologies import TOPOLOGIES
 from .util import read_json, utc_now_iso, write_json
 
@@ -28,8 +34,6 @@ PILOT_MIN_REPEATS = 1
 PILOT_MAX_REPEATS = 5
 MAIN_REPEAT_FRACTION_MIN = 0.05
 MAIN_REPEAT_FRACTION_MAX = 0.20
-SIGNED_STATUSES = {"SIGNED", "APPROVED", "FINAL"}
-PROVISIONAL_STATUSES = {"", "PROVISIONAL", "DRAFT", "UNSIGNED", "PENDING"}
 PREREGISTERED_STATUSES = {"PRE-REGISTERED", "PREREGISTERED", "REGISTERED"}
 
 MODEL_MANIFEST_FIELDS = (
@@ -163,15 +167,7 @@ def load_model_manifest(workspace: Path) -> dict[str, Any] | None:
 
 
 def _is_signed(record: dict[str, Any] | None) -> bool:
-    if not isinstance(record, dict):
-        return False
-    status = str(record.get("status") or "").strip().upper()
-    if status in PROVISIONAL_STATUSES or status not in SIGNED_STATUSES:
-        return False
-    return bool(
-        str(record.get("signed_by") or "").strip()
-        or str(record.get("signature") or "").strip()
-    )
+    return is_signed_record(record)
 
 
 def _text(value: Any) -> str:
@@ -430,6 +426,9 @@ def evaluate_design(
     main_coverage = gold_action_coverage(cases, policy, minimum=2)
     protocol = load_protocol(workspace)
     gold_problem_list, gold_status = _gold_problems(workspace, cases)
+    key_usage = resolve_gold_key(
+        cases, policy, workspace / "data", prefer_signed=(profile == MAIN)
+    )
     loss_problems = _loss_problems(load_loss_matrix(workspace))
     protocol_problems, declared_topologies = _protocol_problems(protocol, cases)
     repeat_problems = _repeat_problems(protocol, repeats)
@@ -641,6 +640,10 @@ def evaluate_design(
         ),
         "forced": False,
         "gold_status": gold_status,
+        "key_source": key_usage["source"],
+        "key_status": key_usage["status"],
+        "key_path": key_usage["path"],
+        "key_reason": key_usage["reason"],
         "case_count": len(cases),
         "repeats": int(repeats),
         "repeat_fraction": repeat_fraction,
@@ -682,6 +685,10 @@ def design_summary(result: dict[str, Any]) -> dict[str, Any]:
         "status": result.get("status"),
         "forced": bool(result.get("forced")),
         "gold_status": result.get("gold_status"),
+        "key_source": result.get("key_source"),
+        "key_status": result.get("key_status"),
+        "key_path": result.get("key_path"),
+        "key_reason": result.get("key_reason"),
         "case_count": result.get("case_count"),
         "repeats": result.get("repeats"),
         "repeat_fraction": result.get("repeat_fraction"),

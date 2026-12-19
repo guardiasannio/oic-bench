@@ -172,6 +172,13 @@ refused rather than silently relabelled:
 - **Temperature and repeats.** Temperature stays `0.0`: one primary repeat per case plus the
   declared technical-repeat subset.
 
+A main run scores against the signed key's `decision` and `rule` for every case; a pilot keeps the
+engine's `PROVISIONAL` key. Each run manifest records the key it actually used (`key_source`,
+`key_status`, `key_path`, `key_note`), and `results/summary.json` reports the aggregate. The `KEY:`
+badge follows the runs, not the precondition checklist, so a confirmatory label cannot sit on
+engine-key scores; a mix of keys is reported as mixed and unrecorded provenance is never upgraded to
+`signed`.
+
 Every report — pilot, confirmatory, or forced main — includes the design profile, the full
 precondition checklist with unmet items, the sample/saturation limits, the enabled and disabled
 provider groups, context × model tables per group, the combination leaderboard, cost per correct

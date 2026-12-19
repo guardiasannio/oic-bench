@@ -32,7 +32,9 @@ missed escalation).
    case evidence.
 4. **DOUBLE-ENGINE ANSWER KEY.** Gold answers written by a deterministic rules engine,
    blind-validated by a second engine that only saw the policy. Report agreement rate; the key is
-   labelled PROVISIONAL until a domain expert signs it.
+   labelled PROVISIONAL until a domain expert signs it. A main run scores against the signed key's
+   decisions and rules; a pilot keeps the engine key. Every run manifest and the summary record which
+   key was actually used, and a report's key badge follows the runs rather than the checklist.
 5. **REASONING TOPOLOGIES** as pluggable runners: `single_call`, `react` (tools restricted to the
    representation's view, cumulative token budget), `plan_execute`, `supervisor` (3 specialists +
    synthesis), `verifier` (independent contract check, fail-open on unparseable verdicts),

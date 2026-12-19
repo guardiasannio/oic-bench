@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import io
 import json
 import unittest
@@ -420,6 +421,77 @@ class DesignReportTests(unittest.TestCase):
         self.assertIn("among the 3 topologies measured", html)
         self.assertIn("not a causal claim beyond the models", html)
         self.assertIn("Technical repeats were executed on 1 case(s) per run", html)
+
+
+class SignedKeyScoringTests(unittest.TestCase):
+    """A main run must score against the signed key, not only name it."""
+
+    def _flip_one_case(self, workspace: Path) -> tuple[str, str]:
+        gold_path = workspace / "data" / "gold_key.json"
+        gold = json.loads(gold_path.read_text(encoding="utf-8"))
+        case_id = sorted(gold["cases"])[0]
+        original = str(gold["cases"][case_id]["decision"])
+        flipped = "escalate" if original != "escalate" else "no_intervention"
+        gold["cases"][case_id] = {"decision": flipped, "rule": "R-EXPERT"}
+        gold_path.write_text(json.dumps(gold, indent=2), encoding="utf-8")
+        return case_id, flipped
+
+    def test_a_main_run_scores_against_the_signed_key(self) -> None:
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            _complete_main_workspace(workspace)
+            case_id, flipped = self._flip_one_case(workspace)
+            result = run_all(workspace, accepted=True, design="main")
+            scored = [
+                manifest
+                for manifest in result["manifests"]
+                if manifest.get("phase") != "ws1"
+            ]
+            self.assertTrue(scored)
+            self.assertEqual(
+                {str(manifest.get("key_source")) for manifest in scored},
+                {"signed"},
+            )
+            run_dir = workspace / "results" / str(scored[0]["run_id"])
+            with (run_dir / "cases.csv").open(encoding="utf-8") as handle:
+                rows = {
+                    str(row["case_id"]): row for row in csv.DictReader(handle)
+                }
+            self.assertEqual(rows[case_id]["gold_decision"], flipped)
+            self.assertEqual(rows[case_id]["gold_rule"], "R-EXPERT")
+            summary = result["summary"]
+            self.assertEqual(summary["key_status"], "SIGNED")
+            html = Path(result["report"]).read_text(encoding="utf-8")
+        self.assertIn("KEY: SIGNED", html)
+        self.assertNotIn("KEY: PROVISIONAL", html)
+
+    def test_a_pilot_run_keeps_the_engine_key_by_design(self) -> None:
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            _complete_main_workspace(workspace)
+            case_id, _ = self._flip_one_case(workspace)
+            result = evaluate_design(workspace, "pilot")
+        self.assertEqual(result["key_source"], "engine-PROVISIONAL")
+        self.assertNotEqual(result["key_status"], "SIGNED")
+
+    def test_the_report_badge_follows_the_key_the_runs_used(self) -> None:
+        summary = _report_summary("confirmatory")
+        summary["runs"] = [
+            {
+                "phase": "ws3",
+                "model": "stub",
+                "context": "D_graph",
+                "topology": "single_call",
+                "correct_rate": 0.8,
+                "n_cases": 5,
+                "key_source": "engine-PROVISIONAL",
+                "key_status": "PROVISIONAL",
+            }
+        ]
+        html = render_html(summary)
+        self.assertIn("KEY: PROVISIONAL", html)
+        self.assertNotIn("KEY: SIGNED", html)
+        self.assertIn("does not qualify as confirmatory", html)
 
 
 if __name__ == "__main__":

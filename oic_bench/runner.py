@@ -17,7 +17,7 @@ from .backends import (
     load_model_configs,
     make_backend,
 )
-from .bed import answer_key, load_cases, load_policy
+from .bed import answer_key, load_cases, load_policy, resolve_gold_key
 from .design import design_summary, resolve_design
 from .groups import group_of, select_models, selection_record
 from .prereg import ensure_default_prereg
@@ -141,6 +141,7 @@ def execute_run(
     technical_fraction: float = 0.0,
     timeout: float | None = None,
     retry_timeout: float = DEFAULT_RETRY_TIMEOUT,
+    profile: str = "pilot",
 ) -> dict[str, Any]:
     workspace = workspace.resolve()
     data_dir = workspace / "data"
@@ -148,7 +149,10 @@ def execute_run(
     results.mkdir(parents=True, exist_ok=True)
     cases = load_cases(data_dir)
     policy = load_policy(data_dir)
-    key = answer_key(cases, policy)["cases"]
+    key_usage = resolve_gold_key(
+        cases, policy, data_dir, prefer_signed=(profile == "main")
+    )
+    key = key_usage["key"]["cases"]
     representation = representation or context_label
     if representation not in REPRESENTATIONS:
         raise ValueError(f"unknown representation: {representation}")
@@ -370,10 +374,15 @@ def execute_run(
         "group": group_of(model_config),
         "provider": group_of(model_config),
         "design": design,
+        "profile": profile,
         "context": context_label,
         "representation": representation,
         "topology": topology,
         "temperature": 0.0,
+        "key_source": key_usage["source"],
+        "key_status": key_usage["status"],
+        "key_path": key_usage["path"],
+        "key_note": key_usage["reason"],
         "actions": list(policy.get("actions", [])),
         "escalation_action": str(policy.get("escalation_action", "escalate")),
         "repeats": repeats,
@@ -542,6 +551,7 @@ def run_ws2(
     disabled_groups: list[str] | None = None,
     technical_fraction: float = 0.0,
     timeout: float | None = None,
+    profile: str = "pilot",
 ) -> list[dict[str, Any]]:
     manifests = []
     for config in _selected_models(workspace, model_names, groups, disabled_groups):
@@ -557,6 +567,7 @@ def run_ws2(
                     cap_usd=cap_usd,
                     technical_fraction=technical_fraction,
                     timeout=timeout,
+                    profile=profile,
                 )
             )
     return manifests
@@ -583,6 +594,7 @@ def run_ws3(
     topologies: list[str] | None = None,
     technical_fraction: float = 0.0,
     timeout: float | None = None,
+    profile: str = "pilot",
 ) -> list[dict[str, Any]]:
     context = context or best_context(workspace)
     selected_topologies = _topology_set(topologies)
@@ -601,6 +613,7 @@ def run_ws3(
                     notes=[f"best context from ws2: {context}"],
                     technical_fraction=technical_fraction,
                     timeout=timeout,
+                    profile=profile,
                 )
             )
     return manifests
@@ -640,6 +653,7 @@ def run_ws4(
     disabled_groups: list[str] | None = None,
     technical_fraction: float = 0.0,
     timeout: float | None = None,
+    profile: str = "pilot",
 ) -> list[dict[str, Any]]:
     context = context or best_context(workspace)
     configs, notes = _ws4_configs(
@@ -659,6 +673,7 @@ def run_ws4(
                 notes=notes,
                 technical_fraction=technical_fraction,
                 timeout=timeout,
+                profile=profile,
             )
         )
     return manifests
@@ -673,6 +688,7 @@ def run_ablation(
     disabled_groups: list[str] | None = None,
     technical_fraction: float = 0.0,
     timeout: float | None = None,
+    profile: str = "pilot",
 ) -> list[dict[str, Any]]:
     config = _selected_models(workspace, model_names, groups, disabled_groups)[0]
     return [
@@ -689,6 +705,7 @@ def run_ablation(
             notes=["ablation: graph without rule nodes"],
             technical_fraction=technical_fraction,
             timeout=timeout,
+            profile=profile,
         ),
         execute_run(
             workspace,
@@ -703,6 +720,7 @@ def run_ablation(
             notes=["ablation: curated records with the policy rules appended"],
             technical_fraction=technical_fraction,
             timeout=timeout,
+            profile=profile,
         ),
     ]
 
@@ -716,6 +734,7 @@ def run_placebo(
     disabled_groups: list[str] | None = None,
     technical_fraction: float = 0.0,
     timeout: float | None = None,
+    profile: str = "pilot",
 ) -> list[dict[str, Any]]:
     config = _selected_models(workspace, model_names, groups, disabled_groups)[0]
     manifests = []
@@ -736,6 +755,7 @@ def run_placebo(
                 ],
                 technical_fraction=technical_fraction,
                 timeout=timeout,
+                profile=profile,
             )
         )
     return manifests
@@ -808,6 +828,12 @@ def run_ws1(workspace: Path) -> dict[str, Any]:
         "failed_cases": 0,
         "identical_repeats": "not measured",
         "key_status": build.get("key_status", "PROVISIONAL"),
+        "key_source": "engine-PROVISIONAL",
+        "key_path": "engine",
+        "key_note": (
+            "WS1 builds and validates the bed with the engine key; every scored run "
+            "records its own key source"
+        ),
         "agreement_rate": build.get("agreement_rate"),
         "ingestion": build.get("ingestion"),
         "checks_passed": test.get("passed"),
@@ -832,6 +858,7 @@ def run_full(
     topologies: list[str] | None = None,
     technical_fraction: float = 0.0,
     timeout: float | None = None,
+    profile: str = "pilot",
 ) -> list[dict[str, Any]]:
     """Every context x every topology x every selected model.
 
@@ -878,6 +905,7 @@ def run_full(
                 design=design,
                 technical_fraction=technical_fraction,
                 timeout=timeout,
+                profile=profile,
             )
         )
     return manifests
@@ -973,6 +1001,7 @@ def run_all(
             cap_usd=cap_usd,
             technical_fraction=design_info["repeat_fraction"],
             timeout=timeout,
+            profile=design_info["profile"],
         )
     )
     context = best_context(workspace)
@@ -988,6 +1017,7 @@ def run_all(
                 topologies=design_info["topologies"],
                 technical_fraction=design_info["repeat_fraction"],
                 timeout=timeout,
+                profile=design_info["profile"],
             )
         )
     else:
@@ -1001,6 +1031,7 @@ def run_all(
                 topologies=design_info["topologies"],
                 technical_fraction=design_info["repeat_fraction"],
                 timeout=timeout,
+                profile=design_info["profile"],
             )
         )
         manifests.extend(
@@ -1012,6 +1043,7 @@ def run_all(
                 cap_usd=cap_usd,
                 technical_fraction=design_info["repeat_fraction"],
                 timeout=timeout,
+                profile=design_info["profile"],
             )
         )
     manifests.extend(
@@ -1022,6 +1054,7 @@ def run_all(
             cap_usd=cap_usd,
             technical_fraction=design_info["repeat_fraction"],
             timeout=timeout,
+            profile=design_info["profile"],
         )
     )
     manifests.extend(
@@ -1032,6 +1065,7 @@ def run_all(
             cap_usd=cap_usd,
             technical_fraction=design_info["repeat_fraction"],
             timeout=timeout,
+            profile=design_info["profile"],
         )
     )
     summary = score_all(workspace)

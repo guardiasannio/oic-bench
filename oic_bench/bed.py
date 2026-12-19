@@ -148,6 +148,38 @@ def validate_case(
     return problems
 
 
+def case_mix(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """How many trap and ordinary cases the bed has, and the traps by type.
+
+    A trap is a case that declares an adversarial type or sets ``hypothetical``.
+    ``"none"`` is not a trap: it is an ordinary case that says so explicitly.
+    """
+    trap_types = {str(kind) for kind in ADVERSARIAL_TYPES}
+    by_type: dict[str, int] = {}
+    traps = 0
+    ordinary = 0
+    for case in cases:
+        declared = [
+            str(kind)
+            for kind in (case.get("adversarial") or [])
+            if str(kind) not in {"", "none"}
+        ]
+        if bool(case.get("hypothetical")) and "hypothetical_question" not in declared:
+            declared.append("hypothetical_question")
+        if declared:
+            traps += 1
+            for kind in set(declared):
+                by_type[kind] = by_type.get(kind, 0) + 1
+        else:
+            ordinary += 1
+    return {
+        "case_count": len(cases),
+        "traps": traps,
+        "ordinary": ordinary,
+        "by_type": {kind: by_type[kind] for kind in sorted(by_type) if kind in trap_types},
+    }
+
+
 def gold_action_coverage(
     cases: list[dict[str, Any]],
     policy: dict[str, Any],
@@ -169,25 +201,22 @@ def gold_action_coverage(
     required = [action for action in actions if action not in unsupported]
     if generated is None:
         generated = bool(policy.get("generation_note") or policy.get("generated_by"))
+    mix = case_mix(cases)
+    ordinary = int(mix["ordinary"])
     if minimum is None:
         if generated:
-            ordinary = sum(
-                1
-                for case in cases
-                if not (
-                    [
-                        str(kind)
-                        for kind in (case.get("adversarial") or [])
-                        if str(kind) not in {"", "none"}
-                    ]
-                    or case.get("hypothetical")
-                )
-            )
             scarce = max(1, len(required) - 1)
             minimum = 2 if ordinary >= 2 * scarce else 1
         else:
             minimum = 1
     counts = {action: 0 for action in actions}
+    escalation = str(policy.get("escalation_action") or "escalate")
+    escalation_baseline = {
+        "action": escalation,
+        "correct": 0,
+        "n_cases": len(cases),
+        "needless_escalations": len(cases),
+    }
     try:
         key = answer_key(cases, policy)["cases"]
     except Exception:  # noqa: BLE001 - a malformed policy is reported elsewhere
@@ -197,11 +226,15 @@ def gold_action_coverage(
             "counts": counts,
             "required": required,
             "unsupported": sorted(unsupported),
+            "mix": mix,
+            "escalation_baseline": escalation_baseline,
             "problems": ["gold coverage could not be computed: the policy is not valid"],
         }
     for entry in key.values():
         decision = str(entry.get("decision"))
         counts[decision] = counts.get(decision, 0) + 1
+    escalation_baseline["correct"] = counts.get(escalation, 0)
+    escalation_baseline["needless_escalations"] = len(cases) - counts.get(escalation, 0)
     problems: list[str] = []
     for action in sorted(unsupported):
         if counts.get(action, 0):
@@ -223,6 +256,8 @@ def gold_action_coverage(
         "counts": counts,
         "required": required,
         "unsupported": sorted(unsupported),
+        "mix": mix,
+        "escalation_baseline": escalation_baseline,
         "problems": problems,
     }
 

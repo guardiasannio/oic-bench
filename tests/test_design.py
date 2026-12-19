@@ -194,6 +194,21 @@ class PilotDesignTests(unittest.TestCase):
         self.assertEqual(inside["unmet"], [])
         self.assertEqual([item["id"] for item in outside["unmet"]], ["technical_repeats"])
 
+    def test_the_gold_coverage_precondition_shows_the_mix_and_the_escalation_floor(self) -> None:
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            init_workspace(workspace)
+            result = evaluate_design(workspace, "pilot")
+        check = next(
+            item
+            for item in result["preconditions"]
+            if item["id"] == "gold_action_coverage"
+        )
+        self.assertIn("4 trap", check["detail"])
+        self.assertIn("4 ordinary", check["detail"])
+        self.assertIn("always_escalate", check["detail"])
+        self.assertIn("needless escalations", check["detail"].lower())
+
 
 class MainDesignTests(unittest.TestCase):
     def test_main_refuses_a_provisional_bed_and_lists_every_unmet_item(self) -> None:

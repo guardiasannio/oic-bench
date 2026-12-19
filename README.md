@@ -124,9 +124,11 @@ Remote backends use `urllib` from the standard library. The demo, the tests and 
 never make a network call.
 
 `oic-bench bed generate --description "..."` asks the configured model to write the bed, then
-validates it: five or more cases, the four adversarial types, the action vocabulary, and agreement
-between the two key engines. It refuses a bed whose policy collapses every case to one decision. A
-small local model may need several attempts; use a strong model for a first draft and review it.
+validates it: five or more cases, the four adversarial types, the action vocabulary, the mix (one
+case per adversarial type, every other case ordinary), and agreement between the two key engines. It
+refuses a bed whose policy collapses every case to one decision, and it refuses a trap-heavy bed
+whose escalation baseline flatters itself. A small local model may need several attempts; use a
+strong model for a first draft and review it.
 
 ### Pilot and main design profiles
 
@@ -205,7 +207,9 @@ labelled exactly `main with unmet preconditions` everywhere.
   survives. A raw percentage-point spread is never reported as a result.
 - **Gold coverage** — a generated bed must use every declared action as a gold decision (twice when
   the non-trap cases can supply it); the generator retries and then refuses rather than writing a
-  skewed bed. `bed test` shows the distribution, and the design preconditions carry the check.
+  skewed bed. The mix is fixed at one case per adversarial type and every remaining case ordinary, so
+  a 12-case bed is four traps and eight ordinary cases. `bed test` shows the distribution, and the
+  design preconditions carry the check next to the always-escalate floor.
 - **Report** — one offline HTML file: executive brief, design profile with its precondition checklist
   and unmet items, Workstreams WS1–WS4, the enabled/disabled test-model groups with the reason for
   every skipped model, ingestion effort, interactive explorer, where the advantage lives, context ×

@@ -6,7 +6,7 @@ import csv
 from pathlib import Path
 from typing import Any
 
-from .bed import answer_key, load_cases, load_policy
+from .bed import answer_key, gold_action_coverage, load_cases, load_policy
 from .groups import group_of
 from .stats import paired_discordance
 from .util import median, percentile, read_json, utc_now_iso, write_json
@@ -483,6 +483,7 @@ def summarize(workspace: Path) -> dict[str, Any]:
         "failed_cases": sum(int(entry.get("failed_cases") or 0) for entry in entries),
         "measured_cases": sum(int(entry.get("measured_cases") or 0) for entry in entries),
     }
+    coverage_detail = gold_action_coverage(cases, policy)
     summary = {
         "generated_at": utc_now_iso(),
         "policy": {
@@ -495,6 +496,11 @@ def summarize(workspace: Path) -> dict[str, Any]:
         "loss_matrix_present": isinstance(loss, dict),
         "coverage": {"total_cases": len(cases)},
         "provider_errors": provider_errors,
+        "bed": {
+            "case_count": len(cases),
+            "mix": coverage_detail.get("mix"),
+            "escalation_baseline": coverage_detail.get("escalation_baseline"),
+        },
         "ws1": ws1_manifest,
         "ingestion": ingestion,
         "selection": selection,

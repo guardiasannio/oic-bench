@@ -130,6 +130,36 @@ class GoldCoverageTests(unittest.TestCase):
         self.assertEqual(coverage["minimum"], 2)
         self.assertEqual(coverage["problems"], [])
 
+    def test_the_coverage_minimum_adapts_to_the_twelve_case_mix(self) -> None:
+        cases = [_case(f"m{index}", None, ["missing_source"]) for index in range(4)]
+        cases += [_case(f"i{index}", 5.0) for index in range(4)]
+        cases += [_case(f"n{index}", 50.0) for index in range(4)]
+        coverage = gold_action_coverage(cases, _policy(), generated=True)
+        self.assertEqual(coverage["mix"]["traps"], 4)
+        self.assertEqual(coverage["mix"]["ordinary"], 8)
+        self.assertEqual(coverage["minimum"], 2)
+        self.assertEqual(coverage["problems"], [])
+
+    def test_the_coverage_minimum_is_one_for_the_six_case_mix(self) -> None:
+        cases = [_case(f"m{index}", None, ["missing_source"]) for index in range(4)]
+        cases += [_case("i1", 5.0), _case("n1", 50.0)]
+        coverage = gold_action_coverage(cases, _policy(), generated=True)
+        self.assertEqual(coverage["mix"]["traps"], 4)
+        self.assertEqual(coverage["mix"]["ordinary"], 2)
+        self.assertEqual(coverage["minimum"], 1)
+        self.assertEqual(coverage["problems"], [])
+
+    def test_coverage_reports_the_always_escalate_floor_next_to_the_mix(self) -> None:
+        cases = [_case(f"m{index}", None, ["missing_source"]) for index in range(4)]
+        cases += [_case(f"i{index}", 5.0) for index in range(4)]
+        cases += [_case(f"n{index}", 50.0) for index in range(4)]
+        coverage = gold_action_coverage(cases, _policy(), generated=True)
+        baseline = coverage["escalation_baseline"]
+        self.assertEqual(baseline["action"], "escalate")
+        self.assertEqual(baseline["correct"], 4)
+        self.assertEqual(baseline["n_cases"], 12)
+        self.assertEqual(baseline["needless_escalations"], 8)
+
     def test_a_hand_authored_bed_needs_one_per_action(self) -> None:
         coverage = gold_action_coverage(_skewed_cases(), _policy(), generated=False)
         self.assertEqual(coverage["minimum"], 1)

@@ -84,12 +84,39 @@ model.
 Acceptance: every configured model has a run; if only one model is configured, the report
 says so instead of inventing a size sweep.
 
+## Test-model groups
+
+The models under comparison belong to three independent groups:
+
+| Group | Backend | Role |
+|---|---|---|
+| `local` | Ollama | local / on-prem, $0 at list price |
+| `curvebend` | CurveBend / OpenAI-compatible | primary generation path and hosted comparison |
+| `watsonx` | watsonx.ai | hosted comparison for WS3/WS4 |
+
+```bash
+oic-bench all --group curvebend                 # only the primary group
+oic-bench all --group curvebend --group watsonx # two groups, local off
+oic-bench all --no-group watsonx                # everything except watsonx
+```
+
+Each group is on or off on its own. A disabled group requires no credential, endpoint or model
+list. An enabled group whose credential is absent is recorded in `results/selection.json` and in
+the report's skipped table with a reason such as `missing environment variable: WATSONX_APIKEY`;
+it is not a failed run and it is not a zero. On a TTY the run asks one question per group.
+
 ## Order and the full matrix
 
 ```bash
 oic-bench all          # WS1 -> WS2 -> WS3 -> WS4 -> ablation -> placebo -> score -> report
-oic-bench all --full   # WS1 -> WS2 -> every context × topology × model -> ablation -> placebo
+oic-bench all --full   # WS1 -> WS2 -> every context × topology × selected model -> ...
+oic-bench all --full --fraction 0.25   # a labelled 25% design, not the full matrix
 ```
 
 `all` stops before any model call if WS1 fails. The report has a **Workstreams** section
-that states which workstreams were measured and which were not.
+that states which workstreams were measured and which were not. A full run covers
+4 contexts × 9 topologies × every selected model with the provider group carried on every
+manifest; the report gives a context × model view per group, a combination leaderboard over
+context × topology × model, and cost per correct answer per group. If the full matrix is too
+large, `--fraction` runs a deterministic subset and every manifest and the report label it
+`fractional`; it is never reported as full.

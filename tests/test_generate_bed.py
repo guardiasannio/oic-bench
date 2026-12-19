@@ -868,6 +868,28 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class GenerateBedNormalisationTests(unittest.TestCase):
+    def test_a_single_stage_in_string_becomes_a_list(self) -> None:
+        from oic_bench.generate_bed import _normalise_conditions
+
+        policy = {
+            "actions": ["intervene", "do_nothing", "escalate"],
+            "default_decision": "escalate",
+            "escalation_action": "escalate",
+            "rules": [
+                {
+                    "id": "R-STAGE",
+                    "priority": 60,
+                    "when": {"stage_in": "flowering"},
+                    "decision": "intervene",
+                },
+                {"id": "R-DEFAULT", "priority": 0, "when": {}, "decision": "escalate"},
+            ],
+        }
+        normalized = _normalise_conditions(policy)
+        self.assertEqual(normalized["rules"][0]["when"]["stage_in"], ["flowering"])
+
+
 class GenerateBedMixTests(unittest.TestCase):
     """Issue #50: one trap per type, every remaining case ordinary."""
 

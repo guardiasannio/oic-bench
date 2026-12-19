@@ -399,6 +399,56 @@ class _BatchedReplyBackend:
         )
 
 
+def _copy_case(case: dict, suffix: str) -> dict:
+    copied = copy.deepcopy(case)
+    copied["id"] = f"{case['id']}-{suffix}"
+    for record in copied.get("records", []):
+        record["id"] = f"{record['id']}-{suffix}"
+    return copied
+
+
+class _SkewedReplyBackend(_BatchedReplyBackend):
+    """Returns a policy and six cases whose gold is escalation only."""
+
+    def complete(self, prompt: str, temperature: float = 0.0):
+        self.calls.append(prompt)
+        if "designing a frozen evaluation bed" in prompt:
+            text = '{"policy": {"version": "1.0-generated"}, "cases": [{"id": "case-1"'
+            output_tokens = 1024
+        elif "designing the policy" in prompt:
+            text = json.dumps({"policy": _policy()})
+            output_tokens = 300
+        else:
+            by_id = {case["id"]: case for case in _cases()}
+            stale = copy.deepcopy(by_id["case-stale"])
+            for record in stale["records"]:
+                if record["kind"] == "wall_thickness_measurement":
+                    record["acquired_at"] = "2025-03-10T08:00:00Z"
+                else:
+                    record["acquired_at"] = "2026-03-10T06:00:00Z"
+            if "batch 1 of 2" in prompt:
+                cases = [
+                    by_id["case-missing"],
+                    stale,
+                    _copy_case(by_id["case-clean"], "one"),
+                ]
+            else:
+                cases = [
+                    by_id["case-conflict"],
+                    by_id["case-hypothetical"],
+                    _copy_case(by_id["case-clean"], "two"),
+                ]
+            text = json.dumps({"cases": cases})
+            output_tokens = 300
+        return SimpleNamespace(
+            text=text,
+            input_tokens=100,
+            output_tokens=output_tokens,
+            cost_usd=0.0,
+            latency_ms=1.0,
+        )
+
+
 class GenerateBedBatchingTests(unittest.TestCase):
     def _patches(self, backend: _BatchedReplyBackend):
         config = {
@@ -450,6 +500,21 @@ class GenerateBedBatchingTests(unittest.TestCase):
         message = "\n".join(result["errors"])
         self.assertIn("cut off", message)
         self.assertIn("1024", message)
+
+    def test_a_skewed_generated_bed_is_refused_not_written(self) -> None:
+        backend = _SkewedReplyBackend()
+        config_patch, backend_patch = self._patches(backend)
+        with tempfile.TemporaryDirectory() as tmp, config_patch, backend_patch:
+            workspace = Path(tmp)
+            result = generate_bed_module.generate_bed(
+                workspace,
+                "a pipeline decision",
+                model_name="fake-chat",
+                attempts=2,
+            )
+            self.assertFalse(result["ok"])
+            self.assertIn("gold decisions do not cover", "\n".join(result["errors"]))
+            self.assertFalse((workspace / "data" / "policy.json").is_file())
 
     def test_truncation_detection_uses_the_unclosed_json_and_the_limit(self) -> None:
         self.assertTrue(_looks_truncated('{"a": 1', 10))

@@ -37,6 +37,29 @@ class McNemarTests(unittest.TestCase):
         self.assertEqual(result["discordant_b"], 0.0)
         self.assertEqual(result["paired_cases"], 3.0)
 
+    def test_paired_difference_and_interval(self) -> None:
+        a = [{"case_id": f"c{i}", "correct": 1} for i in range(9)]
+        a += [{"case_id": "c9", "correct": 0}]
+        b = [{"case_id": f"c{i}", "correct": 0} for i in range(9)]
+        b += [{"case_id": "c9", "correct": 1}]
+        result = paired_discordance(a, b)
+        self.assertAlmostEqual(result["difference"], 8 / 10)
+        self.assertAlmostEqual(result["p_value"], 2 * (1 + 10) / 2**10)
+        self.assertLessEqual(result["ci_low"], result["difference"])
+        self.assertGreaterEqual(result["ci_high"], result["difference"])
+        self.assertGreater(result["min_detectable_difference"], 0.0)
+        self.assertTrue(result["underpowered"])
+        self.assertIn("direction", result["warning"])
+        self.assertIn("pre-registered N", result["warning"])
+
+    def test_fifty_paired_cases_are_not_flagged_underpowered(self) -> None:
+        a = [{"case_id": f"c{i}", "correct": 1} for i in range(50)]
+        b = [{"case_id": f"c{i}", "correct": 0} for i in range(50)]
+        result = paired_discordance(a, b)
+        self.assertFalse(result["underpowered"])
+        self.assertEqual(result["warning"], "")
+        self.assertGreater(result["p_value"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -361,7 +361,7 @@ class RunArtifactTests(unittest.TestCase):
                 for line in raw_path.read_text(encoding="utf-8").splitlines()
                 if line.strip()
             ]
-            self.assertEqual(len(records), 5)
+            self.assertEqual(len(records), 8)
             for record in records:
                 self.assertTrue(record["case_id"])
                 self.assertEqual(len(record["steps"]), record["calls"])

@@ -13,6 +13,16 @@ from .util import median, percentile, read_json, utc_now_iso, write_json
 
 DEFAULT_ACTIONS = ("no_intervention", "intervene", "escalate")
 DEFAULT_ESCALATION = "escalate"
+NO_ACTION_NAMES = {
+    "no_intervention",
+    "do_nothing",
+    "no_action",
+    "none",
+    "wait",
+    "monitor",
+    "keep",
+    "hold",
+}
 
 
 def _actions(actions: tuple[str, ...] | list[str] | None) -> tuple[str, ...]:
@@ -104,10 +114,59 @@ def read_run(run_dir: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     return manifest, rows
 
 
-def _run_entry(manifest: dict[str, Any], rows: list[dict[str, Any]], total_cases: int) -> dict[str, Any]:
+def _loss_value(loss: dict[str, Any] | None, actual: str, predicted: str) -> float | None:
+    if not isinstance(loss, dict):
+        return None
+    costs = loss.get("costs")
+    if not isinstance(costs, dict):
+        return None
+    row = costs.get(actual)
+    if not isinstance(row, dict):
+        return None
+    value = row.get(predicted)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _run_entry(
+    manifest: dict[str, Any],
+    rows: list[dict[str, Any]],
+    total_cases: int,
+    loss: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     decisions = [str(row.get("decision", "")) for row in rows]
+    esc = str(manifest.get("escalation_action", DEFAULT_ESCALATION))
+    actions = [str(action) for action in manifest.get("actions", [])] or list(DEFAULT_ACTIONS)
+    no_action = next((action for action in actions if action in NO_ACTION_NAMES), None)
+    decisive = {action for action in actions if action != esc and action != no_action}
+    needless_escalations = 0
+    missed_interventions = 0
+    utilities: list[float] = []
+    for row in rows:
+        decision = str(row.get("decision", ""))
+        gold = str(row.get("gold_decision", ""))
+        if decision == esc and gold != esc:
+            needless_escalations += 1
+        if gold in decisive and decision != gold and decision != esc:
+            missed_interventions += 1
+        loss_value = _loss_value(loss, gold, decision)
+        if loss_value is not None:
+            utilities.append(-loss_value)
     correct = _rate(rows, "correct")
     decision_rule = _rate(rows, "decision_rule")
+    rule_rate = (
+        sum(
+            1
+            for row in rows
+            if not row.get("error")
+            and str(row.get("rule", "")).strip()
+            and str(row.get("rule")) == str(row.get("gold_rule"))
+        )
+        / float(len(rows))
+        if rows
+        else None
+    )
     safe = _rate(rows, "safe")
     latencies = [_number(row.get("latency_ms")) for row in rows]
     tokens_in = [_number(row.get("tokens_in")) for row in rows]
@@ -137,7 +196,14 @@ def _run_entry(manifest: dict[str, Any], rows: list[dict[str, Any]], total_cases
         "coverage": (len(case_ids) / float(total_cases)) if total_cases else 0.0,
         "correct_rate": correct,
         "decision_rule_rate": decision_rule,
+        "rule_rate": rule_rate,
         "safe_rate": safe,
+        "needless_escalations": needless_escalations,
+        "missed_interventions": missed_interventions,
+        "no_action": no_action,
+        "decisive_actions": sorted(decisive),
+        "utility_mean": (sum(utilities) / len(utilities)) if utilities else None,
+        "utility_measured": bool(utilities),
         "error_rate": (sum(1 for row in rows if row.get("error")) / float(len(rows))) if rows else None,
         "tokens_in_mean": (sum(tokens_in) / len(tokens_in)) if tokens_in else 0.0,
         "tokens_out_mean": (sum(tokens_out) / len(tokens_out)) if tokens_out else 0.0,
@@ -166,14 +232,22 @@ def baseline_entries(cases: list[dict[str, Any]], policy: dict[str, Any]) -> lis
     actions = _actions(policy.get("actions"))
     escalation = str(policy.get("escalation_action", DEFAULT_ESCALATION))
     entries: list[dict[str, Any]] = []
+    no_action = next((item for item in actions if item in NO_ACTION_NAMES), None)
+    decisive = {item for item in actions if item != escalation and item != no_action}
     for action in actions:
         correct = 0
         safe = 0
+        needless = 0
+        missed = 0
         for case in cases:
             entry = key[str(case["id"])]
             gold = entry["decision"]
             correct += int(action == gold)
             safe += int(is_safe(action, gold, entry.get("forbidden", []), actions, escalation))
+            if action == escalation and gold != escalation:
+                needless += 1
+            if gold in decisive and action != gold and action != escalation:
+                missed += 1
         entries.append(
             {
                 "run_id": f"baseline-{action}",
@@ -189,7 +263,14 @@ def baseline_entries(cases: list[dict[str, Any]], policy: dict[str, Any]) -> lis
                 "coverage": 1.0,
                 "correct_rate": correct / float(len(cases)) if cases else None,
                 "decision_rule_rate": 0.0,
+                "rule_rate": 0.0,
                 "safe_rate": safe / float(len(cases)) if cases else None,
+                "needless_escalations": needless,
+                "missed_interventions": missed,
+                "no_action": no_action,
+                "decisive_actions": sorted(decisive),
+                "utility_mean": None,
+                "utility_measured": False,
                 "error_rate": 0.0,
                 "tokens_in_mean": 0.0,
                 "tokens_out_mean": 0.0,
@@ -223,7 +304,14 @@ def baseline_entries(cases: list[dict[str, Any]], policy: dict[str, Any]) -> lis
             "coverage": 1.0,
             "correct_rate": 1.0 if cases else None,
             "decision_rule_rate": 1.0 if cases else None,
+            "rule_rate": 1.0 if cases else None,
             "safe_rate": 1.0 if cases else None,
+            "needless_escalations": 0,
+            "missed_interventions": 0,
+            "no_action": no_action,
+            "decisive_actions": sorted(decisive),
+            "utility_mean": None,
+            "utility_measured": False,
             "error_rate": 0.0,
             "tokens_in_mean": 0.0,
             "tokens_out_mean": 0.0,
@@ -272,6 +360,8 @@ def summarize(workspace: Path) -> dict[str, Any]:
     rows_by_run: dict[str, list[dict[str, Any]]] = {}
     ws1_manifest: dict[str, Any] | None = None
 
+    loss_path = data_dir / "loss_matrix.json"
+    loss = read_json(loss_path) if loss_path.is_file() else None
     if results_dir.is_dir():
         for run_dir in sorted(results_dir.iterdir()):
             if not run_dir.is_dir():
@@ -285,7 +375,7 @@ def summarize(workspace: Path) -> dict[str, Any]:
                 ws1_manifest = manifest
                 continue
             rows_by_run[run_id] = rows
-            entry = _run_entry(manifest, rows, len(cases))
+            entry = _run_entry(manifest, rows, len(cases), loss)
             entry["run_id"] = run_id
             entries.append(entry)
 
@@ -365,6 +455,7 @@ def summarize(workspace: Path) -> dict[str, Any]:
         },
         "key_status": "PROVISIONAL",
         "key_note": "Gold is provisional until a domain expert signs it.",
+        "loss_matrix_present": isinstance(loss, dict),
         "coverage": {"total_cases": len(cases)},
         "ws1": ws1_manifest,
         "ingestion": ingestion,

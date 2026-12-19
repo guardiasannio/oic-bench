@@ -18,7 +18,8 @@ Outputs: `data/derived/answer_key.json`, `data/derived/graph.txt`, `data/derived
 `data/derived/rules.md`, `results/ws1-bed-*/manifest.json`, `results/ws1-bed-*/bed.csv`.
 
 Acceptance: at least 5 cases; the four adversarial types present; every `required_kind`
-declared; the two key engines agree on every case; `bed test` all checks pass; the key is
+declared; every declared action is a gold decision (twice when the non-trap cases can supply
+it); the two key engines agree on every case; `bed test` all checks pass; the key is
 `PROVISIONAL`.
 
 ## WS2 — Context comparison
@@ -116,7 +117,9 @@ oic-bench all --full --fraction 0.25   # a labelled 25% design, not the full mat
 `all` stops before any model call if WS1 fails. The report has a **Workstreams** section
 that states which workstreams were measured and which were not. A full run covers
 4 contexts × 9 topologies × every selected model with the provider group carried on every
-manifest; the report gives a context × model view per group, a combination leaderboard over
-context × topology × model, and cost per correct answer per group. If the full matrix is too
+manifest; the report gives a context × model view per group with correct / decision+rule in
+every cell, a combination leaderboard over context × topology × model with rule citation,
+needless escalations and missed interventions, a **safe is not useful** table, and cost per
+correct answer per cell and per group with the local-TCO/build caveat. If the full matrix is too
 large, `--fraction` runs a deterministic subset and every manifest and the report label it
 `fractional`; it is never reported as full.

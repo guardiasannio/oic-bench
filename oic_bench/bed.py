@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -194,6 +196,19 @@ def case_mix(cases: list[dict[str, Any]]) -> dict[str, Any]:
         "ordinary": ordinary,
         "by_type": {kind: by_type[kind] for kind in sorted(by_type) if kind in trap_types},
     }
+
+
+def bed_fingerprint(cases: list[dict[str, Any]], policy: dict[str, Any]) -> str:
+    """A stable identity for the frozen bed, independent of the code version."""
+    payload = json.dumps(
+        {
+            "policy": policy,
+            "cases": sorted(cases, key=lambda case: str(case.get("id"))),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def gold_action_coverage(

@@ -8,6 +8,7 @@ from typing import Any
 
 from .bed import (
     answer_key,
+    bed_fingerprint,
     gold_action_coverage,
     load_cases,
     load_policy,
@@ -469,6 +470,8 @@ def summarize(workspace: Path) -> dict[str, Any]:
     entries: list[dict[str, Any]] = []
     rows_by_run: dict[str, list[dict[str, Any]]] = {}
     ws1_manifest: dict[str, Any] | None = None
+    excluded_runs: list[dict[str, Any]] = []
+    current_bed_hash = bed_fingerprint(cases, policy)
 
     loss_path = data_dir / "loss_matrix.json"
     loss = read_json(loss_path) if loss_path.is_file() else None
@@ -483,6 +486,24 @@ def summarize(workspace: Path) -> dict[str, Any]:
             run_id = str(manifest.get("run_id", run_dir.name))
             if manifest.get("phase") == "ws1":
                 ws1_manifest = manifest
+                continue
+            run_bed_hash = manifest.get("bed_hash")
+            legacy_bed_too_large = (
+                not run_bed_hash
+                and int(manifest.get("case_count") or 0) > len(cases)
+            )
+            if (run_bed_hash and run_bed_hash != current_bed_hash) or legacy_bed_too_large:
+                excluded_runs.append(
+                    {
+                        "run_id": run_id,
+                        "model": manifest.get("model"),
+                        "context": manifest.get("context"),
+                        "topology": manifest.get("topology"),
+                        "reason": "bed hash differs from the current bed"
+                        if run_bed_hash
+                        else "legacy run larger than the current bed",
+                    }
+                )
                 continue
             rows_by_run[run_id] = rows
             entry = _run_entry(manifest, rows, len(cases), loss)
@@ -506,25 +527,33 @@ def summarize(workspace: Path) -> dict[str, Any]:
     for model in models:
         for index, context_a in enumerate(contexts):
             for context_b in contexts[index + 1 :]:
-                run_a = next(
-                    (
+                def latest(candidates: list[dict[str, Any]]) -> dict[str, Any] | None:
+                    return max(
+                        candidates,
+                        key=lambda item: (
+                            str(item.get("finished_at") or ""),
+                            str(item.get("run_id") or ""),
+                        ),
+                        default=None,
+                    )
+
+                run_a = latest(
+                    [
                         entry
                         for entry in ws2
                         if entry.get("model") == model
                         and entry.get("context") == context_a
                         and entry.get("topology") == "single_call"
-                    ),
-                    None,
+                    ]
                 )
-                run_b = next(
-                    (
+                run_b = latest(
+                    [
                         entry
                         for entry in ws2
                         if entry.get("model") == model
                         and entry.get("context") == context_b
                         and entry.get("topology") == "single_call"
-                    ),
-                    None,
+                    ]
                 )
                 if not run_a or not run_b:
                     continue
@@ -626,6 +655,7 @@ def summarize(workspace: Path) -> dict[str, Any]:
         "loss_matrix_present": isinstance(loss, dict),
         "coverage": {"total_cases": len(cases)},
         "provider_errors": provider_errors,
+        "excluded_runs": excluded_runs,
         "bed": {
             "case_count": len(cases),
             "mix": coverage_detail.get("mix"),

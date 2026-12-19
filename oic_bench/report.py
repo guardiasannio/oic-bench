@@ -695,13 +695,17 @@ def _design_html(summary: dict[str, Any]) -> str:
 
 
 def _context_model_html(summary: dict[str, Any]) -> str:
+    # Only the WS2 single_call runs compare contexts at the same phase. Mixing
+    # WS3/WS4 into a context cell makes one context look better because it has
+    # more topology runs, not because its representation is better.
     runs = [
         entry
         for entry in summary.get("runs", [])
-        if entry.get("phase") in {"ws2", "ws3", "ws4", "full"}
+        if entry.get("phase") == "ws2"
+        and str(entry.get("topology")) == "single_call"
     ]
     if not runs:
-        return "<p>not measured</p>"
+        return "<p>not measured: no WS2 single_call runs</p>"
     by_group: dict[str, list[dict[str, Any]]] = {}
     for entry in runs:
         by_group.setdefault(_entry_group(entry), []).append(entry)
@@ -990,6 +994,24 @@ def _usefulness_html(summary: dict[str, Any]) -> str:
         "<th>Status</th><th>Needless escalations</th>"
         f"<th>{html.escape(missed_label)}</th><th>Utility</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+    )
+
+
+def _excluded_html(summary: dict[str, Any]) -> str:
+    excluded = summary.get("excluded_runs") or []
+    if not excluded:
+        return ""
+    labels = ", ".join(
+        html.escape(
+            f"{item.get('run_id')} ({item.get('model')} {item.get('context')} "
+            f"{item.get('topology')})"
+        )
+        for item in excluded[:6]
+    )
+    more = "" if len(excluded) <= 6 else f" and {len(excluded) - 6} more"
+    return (
+        f"<p class=\"small muted\">{len(excluded)} run(s) from a different bed were "
+        f"excluded from the scores: {labels}{more}. Coverage is relative to the current bed.</p>"
     )
 
 
@@ -1299,7 +1321,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 {_advantage_table(summary)}
 
 <h2>Context × model by provider group</h2>
-<p class="lede">The same context × model view, separated by provider group, so a hosted gain is not averaged into a local run. Each cell is the mean <strong>correct / decision+rule</strong> of the runs measured for that context and model; the right decision with the wrong rule is not the same answer.</p>
+<p class="lede">The same context × model view, separated by provider group, on the <strong>WS2 single_call</strong> runs only, so a hosted gain is not averaged into a local run and a context is not flattered by extra topology runs. Each cell is the mean <strong>correct / decision+rule</strong>; the right decision with the wrong rule is not the same answer.</p>
 {_context_model_html(summary)}
 
 <h2>Combination leaderboard</h2>
@@ -1311,6 +1333,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 <h2>Full model &times; topology table</h2>
 <p class="lede">Coverage is declared per run: a run that could only evaluate part of the bed does not silently look complete. Failed and capped runs stay in the table.</p>
 {_run_table(sorted(runs, key=lambda entry: (str(entry.get('phase')), str(entry.get('model')), str(entry.get('context')), str(entry.get('topology')))))}
+{_excluded_html(summary)}
 
 <h2>Cost and latency</h2>
 <p class="lede">Tokens are as reported by the backend, or the deterministic ~4 chars/token estimate for the stub. Latency is per case. USD is at conservative list prices; the hard cap is enforced per process.</p>

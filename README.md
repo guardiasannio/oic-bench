@@ -112,7 +112,13 @@ is hard and per process:
 
 ```bash
 oic-bench run ws2 --cap-usd 2 --repeats 2
+oic-bench run ws3 --timeout 600
 ```
+
+`--timeout` overrides the per-model `timeout` in `models.json` for that process. A provider
+timeout is retried once at 600 s and, if it still fails, counted as a failed case rather than a
+wrong answer: it leaves the accuracy denominator and lowers coverage. Auth and HTTP errors are
+never retried.
 
 Remote backends use `urllib` from the standard library. The demo, the tests and the example report
 never make a network call.

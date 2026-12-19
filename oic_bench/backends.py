@@ -25,6 +25,9 @@ DEFAULT_PRICES = {
     "output_per_million": 15.0,
 }
 DEFAULT_CAP_USD = 2.0
+# A provider read often needs longer than the per-request timeout allows. One
+# retry at this ceiling recovers the case instead of scoring the timeout wrong.
+DEFAULT_RETRY_TIMEOUT = 600.0
 STUB_LABEL = "stub (deterministic plumbing, not evidence about a model)"
 
 WATSONX_VERSION = "2024-05-31"
@@ -38,6 +41,22 @@ WATSONX_GENERATION_MAX_NEW_TOKENS = 1024
 
 class BudgetExceeded(RuntimeError):
     """Raised when a process would exceed its hard cost cap."""
+
+
+def is_timeout_error(exc: BaseException) -> bool:
+    """True only for a read/connect timeout, never for a provider HTTP error.
+
+    ``urllib`` raises ``TimeoutError`` for a read timeout and wraps a connect
+    timeout in ``URLError(reason=TimeoutError(...))``. A 401/4xx/5xx is an
+    ``HTTPError`` (or a ``WatsonxApiError``) and must not be retried.
+    """
+    if isinstance(exc, TimeoutError):
+        return True
+    if isinstance(exc, urllib.error.URLError) and isinstance(
+        getattr(exc, "reason", None), TimeoutError
+    ):
+        return True
+    return False
 
 
 class WatsonxApiError(RuntimeError):

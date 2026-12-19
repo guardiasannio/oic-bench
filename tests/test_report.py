@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from oic_bench.report import _combination_html, render_html
+from oic_bench.report import _combination_html, _run_table, render_html
 
 
 def _entry(
@@ -18,6 +18,11 @@ def _entry(
     cost: float = 0.10,
     correct_count: int = 12,
     utility: float | None = None,
+    measured_cases: int = 12,
+    failed_cases: int = 0,
+    cell_state: str = "ok",
+    coverage: float = 1.0,
+    error_rate: float = 0.0,
 ) -> dict:
     return {
         "phase": "full",
@@ -30,8 +35,11 @@ def _entry(
         "context": "D_graph",
         "topology": "single_call",
         "status": "ok",
+        "cell_state": cell_state,
         "n_cases": 12,
-        "coverage": 1.0,
+        "measured_cases": measured_cases,
+        "failed_cases": failed_cases,
+        "coverage": coverage,
         "correct_rate": correct,
         "decision_rule_rate": decision_rule,
         "rule_rate": rule,
@@ -40,7 +48,7 @@ def _entry(
         "missed_interventions": missed,
         "utility_mean": utility,
         "utility_measured": utility is not None,
-        "error_rate": 0.0,
+        "error_rate": error_rate,
         "tokens_in_mean": 100.0,
         "tokens_out_mean": 20.0,
         "steps_mean": 1.0,
@@ -105,6 +113,45 @@ class ReportRuleCitationTests(unittest.TestCase):
         self.assertIn("Rule cited", html)
         self.assertIn("50.0%", html)
         self.assertIn("75.0%", html)
+
+
+class ReportProviderErrorTests(unittest.TestCase):
+    def test_a_failed_case_is_not_reported_as_a_clean_full_house(self) -> None:
+        partial = _entry(
+            "partial-model",
+            correct=1.0,
+            correct_count=11,
+            measured_cases=11,
+            failed_cases=1,
+            cell_state="partial",
+            coverage=11 / 12,
+            error_rate=1 / 12,
+        )
+        html = _combination_html(_summary([partial]))
+        self.assertIn("Provider error is not a wrong answer", html)
+        self.assertIn("partial", html)
+        self.assertIn("1 failed", html)
+        self.assertNotIn("12/12", html)
+
+        table = _run_table([partial])
+        self.assertIn("Failed", table)
+        self.assertIn("8.3%", table)
+        self.assertIn("partial (1 failed)", table)
+
+    def test_an_all_failed_cell_is_failed_not_zero_accuracy(self) -> None:
+        failed = _entry(
+            "dead-model",
+            correct=None,
+            correct_count=0,
+            measured_cases=0,
+            failed_cases=12,
+            cell_state="failed",
+            coverage=0.0,
+            error_rate=1.0,
+        )
+        html = _combination_html(_summary([failed]))
+        self.assertIn("failed (12 failed)", html)
+        self.assertIn("not measured", html)
 
 
 class ReportUsefulnessTests(unittest.TestCase):

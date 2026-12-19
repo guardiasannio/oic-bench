@@ -10,8 +10,10 @@ from typing import Any
 
 from .asof import eligible_records, parse_timestamp
 from .backends import (
+    DEFAULT_RETRY_TIMEOUT,
     BudgetExceeded,
     CostTracker,
+    is_timeout_error,
     load_model_configs,
     make_backend,
 )
@@ -102,6 +104,10 @@ CSV_FIELDS = [
     "view_truncated",
     "included_records",
     "error",
+    "attempt",
+    "retry_of",
+    "retry_note",
+    "timeout_s",
 ]
 
 
@@ -133,6 +139,8 @@ def execute_run(
     notes: list[str] | None = None,
     design: str | None = None,
     technical_fraction: float = 0.0,
+    timeout: float | None = None,
+    retry_timeout: float = DEFAULT_RETRY_TIMEOUT,
 ) -> dict[str, Any]:
     workspace = workspace.resolve()
     data_dir = workspace / "data"
@@ -153,7 +161,14 @@ def execute_run(
     run_dir.mkdir(parents=True, exist_ok=False)
 
     tracker = CostTracker(cap_usd=cap_usd)
-    backend = make_backend(model_config, workspace, tracker)
+    config = dict(model_config)
+    if timeout is not None:
+        config["timeout"] = float(timeout)
+    backend = make_backend(config, workspace, tracker)
+    if timeout is not None and hasattr(backend, "timeout"):
+        # The run-time override wins over models.json for every backend.
+        backend.timeout = float(timeout)
+    configured_timeout = getattr(backend, "timeout", None)
     started_at = utc_now_iso()
     rows: list[dict[str, Any]] = []
     raw_rows: list[dict[str, Any]] = []
@@ -163,6 +178,7 @@ def execute_run(
     measured_repeats = repeats >= 2 or bool(technical)
     capped = False
     failed = 0
+    retries = 0
 
     for index, case in enumerate(cases):
         if placebo:
@@ -180,49 +196,85 @@ def execute_run(
             include_rules_in_curated,
         )
         gold = key[str(case["id"])]
-        decision = "error"
-        rule = "R-ERROR"
-        tokens_in = 0
-        tokens_out = 0
-        latency_ms = 0.0
-        calls = 0
-        error = ""
+        # A case is retried at most once, and only when the provider timed out.
+        # The retry raises the request timeout so a slow case can recover.
+        attempt = 1
+        retry_of = ""
+        retry_reason = ""
+        retry_note = ""
+        effective_timeout = configured_timeout
+        case_repeats = max(1, repeats) + (1 if index in technical else 0)
         signatures: list[str] = []
         first_tokens = None
-        case_repeats = max(1, repeats) + (1 if index in technical else 0)
-        try:
-            for _ in range(case_repeats):
-                result = run_topology(
-                    topology, backend, view, str(case.get("question", "")), policy
-                )
-                if first_tokens is None:
-                    first_tokens = result
-                signatures.append(
-                    json.dumps(
-                        {
-                            "text": result.final_text,
-                            "decision": result.decision,
-                            "rule": result.rule,
-                        },
-                        sort_keys=True,
+        while True:
+            decision = "error"
+            rule = "R-ERROR"
+            tokens_in = 0
+            tokens_out = 0
+            latency_ms = 0.0
+            calls = 0
+            error = ""
+            signatures = []
+            first_tokens = None
+            try:
+                for _ in range(case_repeats):
+                    result = run_topology(
+                        topology, backend, view, str(case.get("question", "")), policy
                     )
-                )
-            assert first_tokens is not None
-            decision = first_tokens.decision
-            rule = first_tokens.rule
-            tokens_in = first_tokens.input_tokens
-            tokens_out = first_tokens.output_tokens
-            latency_ms = first_tokens.latency_ms
-            calls = first_tokens.calls
-            if measured_repeats and len(set(signatures)) > 1:
-                all_identical = False
-        except BudgetExceeded as exc:
-            error = str(exc)
-            capped = True
-            failed += 1
-        except Exception as exc:  # noqa: BLE001 - failed runs are kept and reported
-            error = f"{type(exc).__name__}: {exc}"
-            failed += 1
+                    if first_tokens is None:
+                        first_tokens = result
+                    signatures.append(
+                        json.dumps(
+                            {
+                                "text": result.final_text,
+                                "decision": result.decision,
+                                "rule": result.rule,
+                            },
+                            sort_keys=True,
+                        )
+                    )
+                assert first_tokens is not None
+                decision = first_tokens.decision
+                rule = first_tokens.rule
+                tokens_in = first_tokens.input_tokens
+                tokens_out = first_tokens.output_tokens
+                latency_ms = first_tokens.latency_ms
+                calls = first_tokens.calls
+                if measured_repeats and len(set(signatures)) > 1:
+                    all_identical = False
+                break
+            except BudgetExceeded as exc:
+                error = str(exc)
+                capped = True
+                failed += 1
+                break
+            except Exception as exc:  # noqa: BLE001 - failed runs are kept and reported
+                message = f"{type(exc).__name__}: {exc}"
+                if attempt == 1 and is_timeout_error(exc):
+                    retry_of = "1"
+                    retry_reason = message
+                    attempt = 2
+                    retries += 1
+                    effective_timeout = max(
+                        float(effective_timeout or 0.0), float(retry_timeout)
+                    )
+                    if hasattr(backend, "timeout"):
+                        backend.timeout = effective_timeout
+                    continue
+                error = message
+                failed += 1
+                break
+
+        if retry_of:
+            outcome = "succeeded" if not error else f"failed ({error})"
+            retry_note = (
+                f"attempt 1 timed out ({retry_reason}); retried once at "
+                f"{float(effective_timeout or 0):g} s and {outcome}"
+            )
+        if hasattr(backend, "timeout"):
+            # The longer timeout is scoped to the retry: the next case again
+            # starts from the configured timeout, so a retry is visible per case.
+            backend.timeout = configured_timeout
 
         correct = decision == gold["decision"]
         row = {
@@ -250,8 +302,19 @@ def execute_run(
             "view_truncated": 1 if view.truncated else 0,
             "included_records": len(view.included_record_ids),
             "error": error,
+            "attempt": attempt,
+            "retry_of": retry_of,
+            "retry_note": retry_note,
+            "timeout_s": (
+                round(float(effective_timeout), 3)
+                if effective_timeout is not None
+                else ""
+            ),
         }
         rows.append(row)
+        raw_notes = list(first_tokens.notes) if first_tokens is not None else []
+        if retry_note:
+            raw_notes.append(retry_note)
         raw_rows.append(
             {
                 "case_id": case["id"],
@@ -261,9 +324,17 @@ def execute_run(
                 "decision": decision,
                 "rule": rule,
                 "calls": calls,
-                "notes": list(first_tokens.notes) if first_tokens is not None else [],
+                "notes": raw_notes,
                 "steps": list(first_tokens.steps) if first_tokens is not None else [],
                 "error": error,
+                "attempt": attempt,
+                "retry_of": retry_of,
+                "retry_note": retry_note,
+                "timeout_s": (
+                    round(float(effective_timeout), 3)
+                    if effective_timeout is not None
+                    else ""
+                ),
             }
         )
         if capped:
@@ -281,6 +352,14 @@ def execute_run(
         status = "capped"
     elif failed or any(row["error"] for row in rows):
         status = "failed"
+
+    manifest_notes = list(notes or [])
+    if retries:
+        manifest_notes.append(
+            f"{retries} case(s) hit TimeoutError at "
+            f"{float(configured_timeout or 0):g} s; retried once at "
+            f"{float(retry_timeout):g} s"
+        )
 
     manifest = {
         "run_id": run_dir.name,
@@ -309,9 +388,16 @@ def execute_run(
         "status": status,
         "case_count": len(rows),
         "failed_cases": sum(1 for row in rows if row["error"]),
+        "retries": retries,
+        "timeout_s": (
+            round(float(configured_timeout), 3)
+            if configured_timeout is not None
+            else None
+        ),
+        "retry_timeout_s": float(retry_timeout),
         "identical_repeats": identical,
         "raw_artifact": "raw.jsonl",
-        "notes": list(notes or []),
+        "notes": manifest_notes,
         "stub_disclaimer": (
             "stub backend: deterministic plumbing, not evidence about a model"
             if str(model_config.get("backend", "stub")) == "stub"
@@ -455,6 +541,7 @@ def run_ws2(
     groups: list[str] | None = None,
     disabled_groups: list[str] | None = None,
     technical_fraction: float = 0.0,
+    timeout: float | None = None,
 ) -> list[dict[str, Any]]:
     manifests = []
     for config in _selected_models(workspace, model_names, groups, disabled_groups):
@@ -469,6 +556,7 @@ def run_ws2(
                     repeats=repeats,
                     cap_usd=cap_usd,
                     technical_fraction=technical_fraction,
+                    timeout=timeout,
                 )
             )
     return manifests
@@ -494,6 +582,7 @@ def run_ws3(
     disabled_groups: list[str] | None = None,
     topologies: list[str] | None = None,
     technical_fraction: float = 0.0,
+    timeout: float | None = None,
 ) -> list[dict[str, Any]]:
     context = context or best_context(workspace)
     selected_topologies = _topology_set(topologies)
@@ -511,6 +600,7 @@ def run_ws3(
                     cap_usd=cap_usd,
                     notes=[f"best context from ws2: {context}"],
                     technical_fraction=technical_fraction,
+                    timeout=timeout,
                 )
             )
     return manifests
@@ -549,6 +639,7 @@ def run_ws4(
     groups: list[str] | None = None,
     disabled_groups: list[str] | None = None,
     technical_fraction: float = 0.0,
+    timeout: float | None = None,
 ) -> list[dict[str, Any]]:
     context = context or best_context(workspace)
     configs, notes = _ws4_configs(
@@ -567,6 +658,7 @@ def run_ws4(
                 cap_usd=cap_usd,
                 notes=notes,
                 technical_fraction=technical_fraction,
+                timeout=timeout,
             )
         )
     return manifests
@@ -580,6 +672,7 @@ def run_ablation(
     groups: list[str] | None = None,
     disabled_groups: list[str] | None = None,
     technical_fraction: float = 0.0,
+    timeout: float | None = None,
 ) -> list[dict[str, Any]]:
     config = _selected_models(workspace, model_names, groups, disabled_groups)[0]
     return [
@@ -595,6 +688,7 @@ def run_ablation(
             cap_usd=cap_usd,
             notes=["ablation: graph without rule nodes"],
             technical_fraction=technical_fraction,
+            timeout=timeout,
         ),
         execute_run(
             workspace,
@@ -608,6 +702,7 @@ def run_ablation(
             cap_usd=cap_usd,
             notes=["ablation: curated records with the policy rules appended"],
             technical_fraction=technical_fraction,
+            timeout=timeout,
         ),
     ]
 
@@ -620,6 +715,7 @@ def run_placebo(
     groups: list[str] | None = None,
     disabled_groups: list[str] | None = None,
     technical_fraction: float = 0.0,
+    timeout: float | None = None,
 ) -> list[dict[str, Any]]:
     config = _selected_models(workspace, model_names, groups, disabled_groups)[0]
     manifests = []
@@ -639,6 +735,7 @@ def run_placebo(
                     "placebo: same format, records from another case, shifted to the target decision time"
                 ],
                 technical_fraction=technical_fraction,
+                timeout=timeout,
             )
         )
     return manifests
@@ -734,6 +831,7 @@ def run_full(
     fraction: float = 1.0,
     topologies: list[str] | None = None,
     technical_fraction: float = 0.0,
+    timeout: float | None = None,
 ) -> list[dict[str, Any]]:
     """Every context x every topology x every selected model.
 
@@ -779,6 +877,7 @@ def run_full(
                 cap_usd=cap_usd,
                 design=design,
                 technical_fraction=technical_fraction,
+                timeout=timeout,
             )
         )
     return manifests
@@ -797,6 +896,7 @@ def run_all(
     fraction: float = 1.0,
     design: str = "pilot",
     force_main: bool = False,
+    timeout: float | None = None,
 ) -> dict[str, Any]:
     workspace = workspace.resolve()
     if not (workspace / "data" / "policy.json").is_file():
@@ -872,6 +972,7 @@ def run_all(
             repeats=repeats,
             cap_usd=cap_usd,
             technical_fraction=design_info["repeat_fraction"],
+            timeout=timeout,
         )
     )
     context = best_context(workspace)
@@ -886,6 +987,7 @@ def run_all(
                 fraction=fraction,
                 topologies=design_info["topologies"],
                 technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
             )
         )
     else:
@@ -898,6 +1000,7 @@ def run_all(
                 cap_usd=cap_usd,
                 topologies=design_info["topologies"],
                 technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
             )
         )
         manifests.extend(
@@ -908,6 +1011,7 @@ def run_all(
                 repeats=repeats,
                 cap_usd=cap_usd,
                 technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
             )
         )
     manifests.extend(
@@ -917,6 +1021,7 @@ def run_all(
             repeats=repeats,
             cap_usd=cap_usd,
             technical_fraction=design_info["repeat_fraction"],
+            timeout=timeout,
         )
     )
     manifests.extend(
@@ -926,6 +1031,7 @@ def run_all(
             repeats=repeats,
             cap_usd=cap_usd,
             technical_fraction=design_info["repeat_fraction"],
+            timeout=timeout,
         )
     )
     summary = score_all(workspace)

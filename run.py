@@ -218,6 +218,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--yes", action="store_true", help="no prompts; all values must be flags")
     parser.add_argument("--skip-verify", action="store_true", help="save the model without a probe")
     parser.add_argument("--cap-usd", type=float, default=2.0, help="hard cost cap per process")
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        help="per-request provider timeout in seconds (overrides models.json)",
+    )
     parser.add_argument("--cases", type=int, default=6, help="number of cases in a generated bed (default 6)")
     parser.add_argument(
         "--watsonx-test-model",
@@ -554,6 +560,7 @@ def main(argv: list[str] | None = None) -> int:
             disabled_groups=disabled_groups,
             design=design_info["profile"],
             force_main=args.force_main,
+            timeout=args.timeout,
         )
     except DesignRefused as exc:
         print(str(exc), file=sys.stderr)

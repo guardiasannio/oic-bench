@@ -148,6 +148,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--context", help="context for ws3/ws4")
     run.add_argument("--repeats", type=int, default=1, help="temperature-0 repetitions per case")
     run.add_argument("--cap-usd", type=float, default=DEFAULT_CAP_USD, help="hard cost cap per process")
+    run.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        help="per-request provider timeout in seconds (overrides models.json)",
+    )
     run.add_argument("--yes", action="store_true", help="accept default pre-registration")
     _add_selection_args(run)
 
@@ -163,6 +169,12 @@ def build_parser() -> argparse.ArgumentParser:
     all_cmd.add_argument("--yes", action="store_true", help="auto-write pre-registrations")
     all_cmd.add_argument("--repeats", type=int, default=1)
     all_cmd.add_argument("--cap-usd", type=float, default=DEFAULT_CAP_USD)
+    all_cmd.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        help="per-request provider timeout in seconds (overrides models.json)",
+    )
     all_cmd.add_argument("--model", action="append", dest="models")
     all_cmd.add_argument(
         "--full",
@@ -404,6 +416,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     groups = getattr(args, "groups", None)
     disabled_groups = getattr(args, "disabled_groups", None)
     fraction = getattr(args, "fraction", 1.0)
+    timeout = getattr(args, "timeout", None)
     design_info = resolve_design(
         workspace,
         getattr(args, "design", None) or "pilot",
@@ -422,6 +435,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             groups=groups,
             disabled_groups=disabled_groups,
             technical_fraction=design_info["repeat_fraction"],
+            timeout=timeout,
         )
     elif args.phase == "full":
         manifests = run_full(
@@ -435,6 +449,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             fraction=fraction,
             topologies=design_info["topologies"],
             technical_fraction=design_info["repeat_fraction"],
+            timeout=timeout,
         )
     elif args.phase == "ws3":
         manifests = run_ws3(
@@ -447,6 +462,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             disabled_groups=disabled_groups,
             topologies=design_info["topologies"],
             technical_fraction=design_info["repeat_fraction"],
+            timeout=timeout,
         )
     elif args.phase == "ws4":
         manifests = run_ws4(
@@ -458,6 +474,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             groups=groups,
             disabled_groups=disabled_groups,
             technical_fraction=design_info["repeat_fraction"],
+            timeout=timeout,
         )
     elif args.phase == "ablation":
         manifests = run_ablation(
@@ -468,6 +485,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             groups=groups,
             disabled_groups=disabled_groups,
             technical_fraction=design_info["repeat_fraction"],
+            timeout=timeout,
         )
     elif args.phase == "placebo":
         manifests = run_placebo(
@@ -478,6 +496,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             groups=groups,
             disabled_groups=disabled_groups,
             technical_fraction=design_info["repeat_fraction"],
+            timeout=timeout,
         )
     else:
         raise ValueError(f"unknown phase: {args.phase}")
@@ -540,6 +559,7 @@ def cmd_all(args: argparse.Namespace) -> int:
         fraction=getattr(args, "fraction", 1.0),
         design=design,
         force_main=bool(getattr(args, "force_main", False)),
+        timeout=getattr(args, "timeout", None),
     )
     counts: dict[str, int] = {}
     for manifest in result["manifests"]:

@@ -74,10 +74,30 @@ oic-bench run ws3                 # topologies on best context
 oic-bench run ws4                 # model-size sweep
 oic-bench run ablation            # graph without rule nodes; curated with rules appended
 oic-bench run placebo             # same format, records from another case
+oic-bench run ws3 --timeout 600   # per-request timeout override for this process
 oic-bench score                   # one scorer, all runs, summary.csv + summary.json
 oic-bench report html             # generates the report (see below)
 oic-bench all                     # ws1->ws4 + score + report, with prereg prompts
 ```
+
+## Provider errors and timeouts
+
+A provider outage is not a wrong answer. A timeout, an auth failure or an HTTP 4xx/5xx is a
+missing measurement, and the harness reports it as one:
+
+- **Timeout resolution.** The per-request timeout is, in order: the run-time `--timeout` (on
+  `oic-bench run`, `oic-bench all` and `python3 run.py`), the model entry `timeout` in
+  `models.json`, then the backend default (120 s for OpenAI-compatible and watsonx).
+- **One retry, timeouts only.** A case that raises a timeout (`TimeoutError`, or `URLError` whose
+  reason is a `TimeoutError`) is retried exactly once at an extended timeout (600 s by default).
+  HTTP 401/403/404/429/5xx, missing-credential errors and the cost cap are never retried. A retry
+  is recorded, not silent: `attempt`, `retry_of`, `retry_note` and `timeout_s` in `cases.csv`,
+  and `retries`, `timeout_s`, `retry_timeout_s` plus a note in `manifest.json`.
+- **Failed cases are excluded from accuracy.** `correct_rate`, `decision_rule_rate`, `rule_rate`
+  and `safe_rate` use only measured rows. `coverage` is measured cases / bed cases,
+  `error_rate` is failed cases / executed cases, and `failed_cases` counts them. Runs carry a
+  `cell_state` of `ok`, `partial` or `failed`, and the report labels a cell with failures
+  `partial` or `failed` — never a clean full bed.
 
 ## The HTML report (this is the deliverable people will actually see)
 

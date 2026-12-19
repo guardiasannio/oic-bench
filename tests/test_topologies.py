@@ -190,6 +190,12 @@ class TopologyMechanismTests(unittest.TestCase):
         self.assertIn("action search", result.steps[0]["note"])
         self.assertEqual(result.decision, "intervene")
 
+    def test_react_treats_an_action_word_in_the_query_as_a_search(self) -> None:
+        result, backend = _run("react", ['ACTION: search("intervene")', DECISION])
+        self.assertEqual(len(backend.prompts), 2)
+        self.assertIn("Observations:", backend.prompts[1])
+        self.assertEqual(result.decision, "intervene")
+
     def test_plan_execute_runs_the_structured_steps(self) -> None:
         result, backend = _run(
             "plan_execute",

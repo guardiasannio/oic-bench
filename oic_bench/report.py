@@ -1081,14 +1081,14 @@ def _excluded_html(summary: dict[str, Any]) -> str:
     labels = ", ".join(
         html.escape(
             f"{item.get('run_id')} ({item.get('model')} {item.get('context')} "
-            f"{item.get('topology')})"
+            f"{item.get('topology')}: {item.get('reason')})"
         )
         for item in excluded[:6]
     )
     more = "" if len(excluded) <= 6 else f" and {len(excluded) - 6} more"
     return (
-        f"<p class=\"small muted\">{len(excluded)} run(s) from a different bed were "
-        f"excluded from the scores: {labels}{more}. Coverage is relative to the current bed.</p>"
+        f"<p class=\"small muted\">{len(excluded)} run(s) were excluded from the "
+        f"scores: {labels}{more}. The reason is recorded per run.</p>"
     )
 
 
@@ -1139,8 +1139,8 @@ def render_html(summary: dict[str, Any]) -> str:
     elif design_status.startswith("main study"):
         design_claim = (
             "<li><strong>This is a main study with advisory gaps.</strong> It uses the "
-            "declared case count but not every recommended input (signed key, loss "
-            "matrix, model manifest, pre-registration). It is not confirmatory.</li>"
+            "required sample but one or more recommended inputs are missing; the design "
+            "checklist names them. It is not confirmatory.</li>"
         )
         key_caveat = (
             "<li><strong>The main study is not confirmatory.</strong> The key badge "

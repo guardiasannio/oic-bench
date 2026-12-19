@@ -1123,6 +1123,7 @@ def run_all(
         )
     except BudgetExceeded:
         pass
+    context = best_context(workspace)
     summary = score_all(workspace)
     from .report import write_report
     from .story import write_story

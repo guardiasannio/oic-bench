@@ -44,6 +44,7 @@ from oic_bench.backends import (
 )
 from oic_bench.bed import answer_key, load_cases, load_policy
 from oic_bench.design import DesignRefused, describe, prompt_design, resolve_design
+from oic_bench.backends import BudgetExceeded
 from oic_bench.generate_bed import generate_bed
 from oic_bench.groups import GROUPS, prompt_groups
 from oic_bench.runner import run_all
@@ -504,13 +505,19 @@ def main(argv: list[str] | None = None) -> int:
     cases = list((root / "data" / "cases").glob("*.json"))
     if not (root / "data" / "policy.json").is_file() or not cases:
         print("Building the bed from the description ...")
-        generated = generate_bed(
-            root,
-            description,
-            model_name=setup["config"]["name"],
-            replace=True,
-            case_count=args.cases,
-        )
+        try:
+            generated = generate_bed(
+                root,
+                description,
+                model_name=setup["config"]["name"],
+                replace=True,
+                case_count=args.cases,
+                cap_usd=args.cap_usd,
+            )
+        except BudgetExceeded as exc:
+            print(f"bed generation hit the cost cap: {exc}", file=sys.stderr)
+            print("Raise --cap-usd or use a cheaper model; no bed was written.", file=sys.stderr)
+            return 1
         if not generated.get("ok"):
             print("The model could not produce a valid bed:", file=sys.stderr)
             for problem in generated.get("errors", []):

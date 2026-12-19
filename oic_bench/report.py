@@ -46,7 +46,7 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
     runs = summary.get("runs", [])
     baselines = summary.get("baselines", [])
     ws2 = [entry for entry in runs if entry.get("phase") == "ws2"]
-    ws3 = [entry for entry in runs if entry.get("phase") == "ws3"]
+    ws3 = [entry for entry in runs if entry.get("phase") in {"ws3", "full"}]
     context_scores = _group_mean(ws2, "context", "correct_rate")
     topology_scores = _group_mean(ws3, "topology", "correct_rate")
 
@@ -335,7 +335,7 @@ def render_html(summary: dict[str, Any]) -> str:
     runs = summary.get("runs", [])
     baselines = summary.get("baselines", [])
     ws2 = [entry for entry in runs if entry.get("phase") == "ws2"]
-    ws3 = [entry for entry in runs if entry.get("phase") == "ws3"]
+    ws3 = [entry for entry in runs if entry.get("phase") in {"ws3", "full"}]
     stub_used = any("stub" in str(entry.get("model", "")).lower() for entry in runs)
     explorer = _explorer_data(summary)
     explorer_json = json.dumps(explorer, ensure_ascii=True).replace("</", "<\\/")
@@ -545,6 +545,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
     <select id="phase">
       <option value="ws2">WS2 contexts</option>
       <option value="ws3">WS3 topologies</option>
+      <option value="full">full context × topology matrix</option>
       <option value="ws4">WS4 model sweep</option>
       <option value="ablation">ablation</option>
       <option value="placebo">placebo</option>
@@ -565,7 +566,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 
 <h2>Cost and latency</h2>
 <p class="lede">Tokens are as reported by the backend, or the deterministic ~4 chars/token estimate for the stub. Latency is per case. USD is at conservative list prices; the hard cap is enforced per process.</p>
-{_cost_table(sorted([entry for entry in runs if entry.get('phase') in {'ws2', 'ws3', 'ws4'}], key=lambda entry: (str(entry.get('phase')), str(entry.get('model')), str(entry.get('context')), str(entry.get('topology')))))}
+{_cost_table(sorted([entry for entry in runs if entry.get('phase') in {'ws2', 'ws3', 'ws4', 'full'}], key=lambda entry: (str(entry.get('phase')), str(entry.get('model')), str(entry.get('context')), str(entry.get('topology')))))}
 
 <h2>Paired comparison and key sensitivity</h2>
 <h3>Exact McNemar on correct-only discordant pairs</h3>

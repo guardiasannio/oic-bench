@@ -147,10 +147,23 @@ a { color: var(--accent); }
 </header>
 
 <section>
+  <div class="callout"><strong>Bottom line.</strong> $recommendation</div>
+</section>
+
+<section>
   <h2>Executive brief</h2>
   <div class="card brief">
     <ol>$findings</ol>
     <p class="recommend">Recommendation. $recommendation</p>
+  </div>
+</section>
+
+<section>
+  <h2>What we ask</h2>
+  <div class="card brief">
+    <p><strong>Decision:</strong> approve a 200-case main study on one real use case, with the four contexts and two or three models.</p>
+    <p><strong>Owner:</strong> to be named by the sponsor. Adoption without an owner is not a plan.</p>
+    <p><strong>First checkpoint:</strong> the 200-case bed and the model set, before any full matrix.</p>
   </div>
 </section>
 
@@ -293,10 +306,21 @@ a { color: var(--accent); }
     var rows = DATA.runs.filter(function (run) {
       return run.phase === "ws2" && run.model === model && run.topology === "single_call" && run.context;
     });
+    var basis = "WS2, single_call";
     if (!rows.length) {
-      host.innerHTML = "<p class='muted'>No WS2 single_call runs for this model. Run <code>oic-bench run ws2</code>.</p>";
+      rows = DATA.runs.filter(function (run) {
+        return run.phase === "full" && run.model === model && run.topology === "single_call" && run.context;
+      });
+      basis = "full matrix, single_call (WS2 was not run for this model)";
+    }
+    if (!rows.length) {
+      host.innerHTML = "<p class='muted'>No single_call runs for this model. Run <code>oic-bench run ws2</code>.</p>";
       return;
     }
+    var note = document.createElement("p");
+    note.className = "viewnote";
+    note.textContent = basis + ". Grey bar: always-escalation baseline.";
+    host.appendChild(note);
     rows.sort(function (a, b) { return (b[metric] || 0) - (a[metric] || 0); });
     rows.forEach(function (run) {
       var value = run[metric];

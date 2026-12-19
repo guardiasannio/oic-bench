@@ -205,7 +205,7 @@ class PrimaryPathTests(unittest.TestCase):
             for manifest in result["manifests"]
             if manifest.get("phase") == "ws2"
         }
-        self.assertEqual(ws2_models, {"cb-stub"})
+        self.assertEqual(ws2_models, {"cb-stub", "local-stub"})
         ws3_models = {
             manifest["model"]
             for manifest in result["manifests"]

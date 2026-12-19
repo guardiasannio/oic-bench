@@ -163,11 +163,11 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
             evidence = "One model and this case count are a direction, not a conclusion."
         findings.append(
             {
-                "title": "Context representation moves the correct rate",
+                "title": "1. Does the way we present the evidence change the decision?",
                 "body": (
-                    f"Across WS2 the best representation was {best[0]} at "
-                    f"{_fmt_rate(best[1])} correct; the weakest was {worst[0]} at "
-                    f"{_fmt_rate(worst[1])}. The spread is {delta * 100:.1f} percentage points "
+                    f"Across WS2 the weakest representation was {worst[0]} at "
+                    f"{_fmt_rate(worst[1])} correct; the best was {best[0]} at "
+                    f"{_fmt_rate(best[1])}. The spread is {delta * 100:.1f} percentage points "
                     f"at the same token budget. {evidence}"
                 ),
             }
@@ -186,12 +186,12 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
         significant = sum(1 for item in comparisons if float(item.get("p_value", 1.0)) < 0.05)
         findings.append(
             {
-                "title": "Paired context tests set the confidence, not the spread",
+                "title": "2. Is the difference real?",
                 "body": (
-                    f"{significant} of {len(comparisons)} context pairs reach exact "
-                    f"p<0.05; {underpowered} pair(s) are below the 50-pair pilot "
-                    "threshold and are reported as a direction only. The interval for "
-                    "the paired difference, not the raw percentage-point spread, is "
+                    f"Exact paired test: {significant} of {len(comparisons)} context "
+                    f"pairs reach p<0.05; {underpowered} pair(s) are below the 50-pair "
+                    "pilot threshold and are reported as a direction only. The interval "
+                    "for the paired difference, not the raw percentage-point spread, is "
                     "the honest uncertainty statement"
                     + (
                         "; the main profile needs the pre-registered N and power analysis."
@@ -206,16 +206,19 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
         best_top = sorted(topology_scores.items(), key=lambda item: (-item[1], item[0]))[0]
         findings.append(
             {
-                "title": "Topology is a second, smaller lever",
+                "title": "3. Does the reasoning method matter?",
                 "body": (
-                    f"On the best WS2 context, {best_top[0]} had the highest correct rate "
+                    f"On the measured cells, {best_top[0]} had the highest correct rate "
                     f"({_fmt_rate(best_top[1])}) among the "
-                    f"{'nine' if topology_count == 9 else topology_count} topologies "
-                    "measured. "
+                    f"{'nine' if topology_count == 9 else topology_count} topologies measured; "
+                    "the weakest was "
+                    + _fmt_rate(min(topology_scores.values()))
+                    + ". Each topology has a handful of cells: this is a signal, not a "
+                    "ranking. "
                     + (
                         "A tie is a tie; do not read a winner from a deterministic stub."
                         if stub_used
-                        else "A tie is a tie; do not read a winner from one model."
+                        else "Do not read a winner from one model."
                     )
                 ),
             }
@@ -239,10 +242,11 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
     if escalate and no_action and floor_action:
         findings.append(
             {
-                "title": "Safe is not correct",
+                "title": "4. Is 'safe' the same as useful?",
                 "body": (
                     f"always_{escalation} reaches a safe rate of {_fmt_rate(escalate.get('safe_rate'))} "
-                    f"but only {_fmt_rate(escalate.get('correct_rate'))} correct. "
+                    f"but only {_fmt_rate(escalate.get('correct_rate'))} correct, with "
+                    f"{int(escalate.get('needless_escalations') or 0)} needless escalations. "
                     f"always_{floor_action} is safe {_fmt_rate(no_action.get('safe_rate'))} of "
                     f"the time and correct {_fmt_rate(no_action.get('correct_rate'))}. "
                     "Maxing safety alone is not a solution."
@@ -261,6 +265,18 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
             }
         )
 
+    group_cost: dict[str, list[float]] = {}
+    for entry in runs:
+        if entry.get("phase") not in {"ws2", "ws3", "ws4", "full"}:
+            continue
+        group = str(entry.get("group") or entry.get("provider") or "unknown")
+        bucket = group_cost.setdefault(group, [0.0, 0.0])
+        bucket[0] += float(entry.get("cost_usd") or 0.0)
+        bucket[1] += int(entry.get("correct_count") or 0)
+    cost_line = ", ".join(
+        f"{group} ${(cost / correct if correct else 0):.3f}/correct"
+        for group, (cost, correct) in sorted(group_cost.items())
+    ) or "not measured"
     total_cost = sum(float(entry.get("cost_usd") or 0.0) for entry in runs)
     statuses: dict[str, int] = {}
     for entry in runs:
@@ -274,10 +290,13 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
     measured_cases = sum(int(entry.get("measured_cases") or 0) for entry in runs)
     findings.append(
         {
-            "title": "Coverage and spend are explicit",
+            "title": "5. What does a correct answer cost?",
             "body": (
                 f"{len(runs)} run artifacts, minimum case coverage {_fmt_rate(min_coverage)}, "
-                f"measured spend {_fmt_money(total_cost)}. Run statuses: "
+                f"measured spend {_fmt_money(total_cost)}. Cost per correct answer: "
+                f"{cost_line}. Local inference is $0 at marginal compute; hosted prices "
+                "are list price without discount; a full local TCO is not measured. "
+                "Run statuses: "
                 + ", ".join(f"{name}={count}" for name, count in sorted(statuses.items()))
                 + f". {failed_cases} provider failure(s) in {failed_runs} run(s) across "
                 f"{measured_cases} measured case(s): a provider error is not a wrong "
@@ -292,18 +311,18 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
         best_context = sorted(context_scores.items(), key=lambda item: (-item[1], item[0]))[0][0]
         if stub_used:
             recommendation = (
-                f"Recommendation: use {best_context} as the default context, but re-run it on a real "
-                "model and have a domain expert sign the key before anyone quotes the number."
+                f"Ask: re-run {best_context} on a real model, then approve a 200-case main "
+                "study on one use case. This stub run is plumbing, not evidence."
             )
         else:
             recommendation = (
-                f"Recommendation: use {best_context} as the default context; one model and this "
-                "case count are a direction, and a domain expert must sign the key before anyone "
-                "quotes the number."
+                f"Ask: approve a 200-case main study on one real use case, with {best_context} "
+                "and the other contexts, and name the decision owner. This 12-case pilot is a "
+                "direction, not a decision."
             )
     else:
         recommendation = (
-            "Recommendation: do not choose a context yet. Measure WS2 first."
+            "Ask: measure WS2 on one real use case before choosing a context."
         )
     return findings, recommendation
 

@@ -18,6 +18,15 @@ def _fmt_rate(value: Any) -> str:
     return f"{float(value) * 100:.1f}%"
 
 
+def _cell_label(entry: dict[str, Any]) -> str:
+    """Never let a cell with provider failures read as a clean full bed."""
+    state = str(entry.get("cell_state") or entry.get("status") or "unknown")
+    failed = int(entry.get("failed_cases") or 0)
+    if failed:
+        return f"{state} ({failed} failed)"
+    return state
+
+
 def _fmt_money(value: Any) -> str:
     if value is None:
         return "not measured"
@@ -181,6 +190,9 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
         status = str(entry.get("status", "unknown"))
         statuses[status] = statuses.get(status, 0) + 1
     min_coverage = min((float(entry.get("coverage") or 0.0) for entry in runs), default=0.0)
+    failed_cases = sum(int(entry.get("failed_cases") or 0) for entry in runs)
+    failed_runs = sum(1 for entry in runs if entry.get("failed_cases"))
+    measured_cases = sum(int(entry.get("measured_cases") or 0) for entry in runs)
     findings.append(
         {
             "title": "Coverage and spend are explicit",
@@ -188,7 +200,11 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
                 f"{len(runs)} run artifacts, minimum case coverage {_fmt_rate(min_coverage)}, "
                 f"measured spend {_fmt_money(total_cost)}. Run statuses: "
                 + ", ".join(f"{name}={count}" for name, count in sorted(statuses.items()))
-                + ". Failed and capped runs are kept."
+                + f". {failed_cases} provider failure(s) in {failed_runs} run(s) across "
+                f"{measured_cases} measured case(s): a provider error is not a wrong "
+                "decision, so those cases leave the accuracy denominator and reduce "
+                "coverage instead. Failed and capped runs are kept and labelled "
+                "failed or partial."
             ),
         }
     )
@@ -245,19 +261,23 @@ def _run_table(entries: list[dict[str, Any]]) -> str:
             f"<td>{html.escape(str(entry.get('context')))}</td>"
             f"<td>{html.escape(str(entry.get('topology')))}</td>"
             f"<td>{entry.get('n_cases')}</td>"
+            f"<td>{int(entry.get('measured_cases') or 0)}</td>"
+            f"<td>{int(entry.get('failed_cases') or 0)}</td>"
             f"<td>{_fmt_rate(entry.get('coverage'))}</td>"
             f"<td>{_fmt_rate(entry.get('correct_rate'))}</td>"
             f"<td>{_fmt_rate(entry.get('decision_rule_rate'))}</td>"
             f"<td>{_fmt_rate(entry.get('rule_rate'))}</td>"
             f"<td>{_fmt_rate(entry.get('safe_rate'))}</td>"
-            f"<td>{html.escape(str(entry.get('status')))}</td>"
+            f"<td>{_fmt_rate(entry.get('error_rate'))}</td>"
+            f"<td>{html.escape(_cell_label(entry))}</td>"
             "</tr>"
         )
     return (
         "<div class=\"table-wrap\"><table><thead><tr>"
         "<th>Phase</th><th>Model</th><th>Context</th><th>Topology</th><th>Cases</th>"
-        "<th>Coverage</th><th>Correct</th><th>Decision+rule</th><th>Rule cited</th>"
-        "<th>Safe</th><th>Status</th>"
+        "<th>Measured</th><th>Failed</th><th>Coverage</th><th>Correct</th>"
+        "<th>Decision+rule</th><th>Rule cited</th><th>Safe</th><th>Error rate</th>"
+        "<th>Status</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
     )
 
@@ -606,29 +626,43 @@ def _context_model_html(summary: dict[str, Any]) -> str:
         entries = by_group[group]
         contexts = sorted({str(entry.get("context")) for entry in entries})
         models = sorted({str(entry.get("model")) for entry in entries})
-        cells: dict[tuple[str, str], list[tuple[float, float | None]]] = {}
+        cells: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for entry in entries:
-            value = entry.get("correct_rate")
-            if value is None:
-                continue
-            cells.setdefault((str(entry.get("context")), str(entry.get("model"))), []).append(
-                (float(value), entry.get("decision_rule_rate"))
-            )
+            cells.setdefault(
+                (str(entry.get("context")), str(entry.get("model"))), []
+            ).append(entry)
         header = "".join(f"<th>{html.escape(model)}</th>" for model in models)
         rows = []
         for context in contexts:
             values = []
             for model in models:
-                measured = cells.get((context, model), [])
+                cell = cells.get((context, model), [])
+                measured = [
+                    entry for entry in cell if entry.get("correct_rate") is not None
+                ]
+                failed = sum(int(entry.get("failed_cases") or 0) for entry in cell)
                 if not measured:
-                    values.append("<td>not measured</td>")
+                    values.append(
+                        f"<td>{'failed' if failed else 'not measured'}</td>"
+                    )
                     continue
-                correct = _mean([item[0] for item in measured])
+                correct = _mean(
+                    [float(entry["correct_rate"]) for entry in measured]
+                )
                 decision_rule = _mean(
-                    [float(item[1]) for item in measured if item[1] is not None]
+                    [
+                        float(entry["decision_rule_rate"])
+                        for entry in measured
+                        if entry.get("decision_rule_rate") is not None
+                    ]
+                )
+                label = (
+                    f" <span class=\"badge\">partial {failed} failed</span>"
+                    if failed
+                    else ""
                 )
                 values.append(
-                    f"<td>{_fmt_rate(correct)} / {_fmt_rate(decision_rule)}</td>"
+                    f"<td>{_fmt_rate(correct)} / {_fmt_rate(decision_rule)}{label}</td>"
                 )
             rows.append(
                 f"<tr><td>{html.escape(context)}</td>{''.join(values)}</tr>"
@@ -649,7 +683,6 @@ def _combination_html(summary: dict[str, Any]) -> str:
         entry
         for entry in summary.get("runs", [])
         if entry.get("phase") in {"ws2", "ws3", "ws4", "full"}
-        and entry.get("correct_rate") is not None
     ]
     if not entries:
         return "<p>not measured</p>"
@@ -659,6 +692,7 @@ def _combination_html(summary: dict[str, Any]) -> str:
             -float(entry.get("correct_rate") or 0.0),
             -float(entry.get("decision_rule_rate") or 0.0),
             -float(entry.get("rule_rate") or 0.0),
+            -float(entry.get("coverage") or 0.0),
             str(entry.get("context")),
             str(entry.get("topology")),
             str(entry.get("model")),
@@ -676,6 +710,10 @@ def _combination_html(summary: dict[str, Any]) -> str:
             f"<td>{_fmt_rate(entry.get('decision_rule_rate'))}</td>"
             f"<td>{_fmt_rate(entry.get('rule_rate'))}</td>"
             f"<td>{_fmt_rate(entry.get('safe_rate'))}</td>"
+            f"<td>{_fmt_rate(entry.get('coverage'))}</td>"
+            f"<td>{int(entry.get('failed_cases') or 0)}</td>"
+            f"<td>{_fmt_rate(entry.get('error_rate'))}</td>"
+            f"<td>{html.escape(_cell_label(entry))}</td>"
             f"<td>{int(entry.get('needless_escalations') or 0)}</td>"
             f"<td>{int(entry.get('missed_interventions') or 0)}</td>"
             f"<td>{_fmt_money(entry.get('cost_per_correct_usd'))}</td>"
@@ -687,10 +725,14 @@ def _combination_html(summary: dict[str, Any]) -> str:
         "not only the marginal winners. A cell with the same correct rate but a weaker "
         "decision+rule or rule citation ranks lower: the right decision with the wrong rule "
         "is not the same answer. A high correct rate with a poor cost per correct answer is "
-        "not automatically the best combination.</p>"
+        "not automatically the best combination. <strong>Provider error is not a wrong "
+        "answer.</strong> Failed cases are excluded from the accuracy denominator and "
+        "shown as <em>partial</em> or <em>failed</em>; coverage falls instead, so a cell "
+        "with a timeout is never a clean full bed.</p>"
         "<div class=\"table-wrap\"><table><thead><tr>"
         "<th>Provider group</th><th>Model</th><th>Context</th><th>Topology</th>"
         "<th>Correct</th><th>Decision+rule</th><th>Rule cited</th><th>Safe</th>"
+        "<th>Coverage</th><th>Failed</th><th>Error rate</th><th>Status</th>"
         "<th>Needless escalations</th><th>Missed interventions</th>"
         "<th>USD / correct answer</th><th>p95 latency</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
@@ -795,6 +837,8 @@ def _usefulness_html(summary: dict[str, Any]) -> str:
             f"<td>{_fmt_rate(entry.get('correct_rate'))}</td>"
             f"<td>{_fmt_rate(entry.get('decision_rule_rate'))}</td>"
             f"<td>{_fmt_rate(entry.get('safe_rate'))}</td>"
+            f"<td>{int(entry.get('failed_cases') or 0)}</td>"
+            f"<td>{html.escape(_cell_label(entry))}</td>"
             f"<td>{int(entry.get('needless_escalations') or 0)}</td>"
             f"<td>{int(entry.get('missed_interventions') or 0)}</td>"
             f"<td>{_fmt_utility(entry.get('utility_mean'))}</td>"
@@ -815,7 +859,8 @@ def _usefulness_html(summary: dict[str, Any]) -> str:
         + "</p>"
         "<div class=\"table-wrap\"><table><thead><tr>"
         "<th>Phase</th><th>Provider group</th><th>Model</th><th>Context</th><th>Topology</th>"
-        "<th>Correct</th><th>Decision+rule</th><th>Safe</th><th>Needless escalations</th>"
+        "<th>Correct</th><th>Decision+rule</th><th>Safe</th><th>Failed</th>"
+        "<th>Status</th><th>Needless escalations</th>"
         "<th>Missed interventions</th><th>Utility</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
     )

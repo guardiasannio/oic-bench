@@ -103,6 +103,11 @@ def _number(value: Any, default: float = 0.0) -> float:
         return default
 
 
+def _has_error(row: dict[str, Any]) -> bool:
+    """A provider failure, not a wrong decision. It has no answer to score."""
+    return bool(str(row.get("error", "")).strip())
+
+
 def read_run(run_dir: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     manifest = read_json(run_dir / "manifest.json")
     rows: list[dict[str, Any]] = []
@@ -144,6 +149,8 @@ def _run_entry(
     missed_interventions = 0
     utilities: list[float] = []
     for row in rows:
+        if _has_error(row):
+            continue
         decision = str(row.get("decision", ""))
         gold = str(row.get("gold_decision", ""))
         if decision == esc and gold != esc:
@@ -153,26 +160,41 @@ def _run_entry(
         loss_value = _loss_value(loss, gold, decision)
         if loss_value is not None:
             utilities.append(-loss_value)
-    correct = _rate(rows, "correct")
-    decision_rule = _rate(rows, "decision_rule")
+    # A provider error is not a wrong answer. It is excluded from the accuracy
+    # denominator and shown as failed/partial instead; coverage absorbs the loss.
+    measured = [row for row in rows if not _has_error(row)]
+    failed_rows = [row for row in rows if _has_error(row)]
+    correct = _rate(measured, "correct")
+    decision_rule = _rate(measured, "decision_rule")
     rule_rate = (
         sum(
             1
-            for row in rows
-            if not row.get("error")
-            and str(row.get("rule", "")).strip()
+            for row in measured
+            if str(row.get("rule", "")).strip()
             and str(row.get("rule")) == str(row.get("gold_rule"))
         )
-        / float(len(rows))
-        if rows
+        / float(len(measured))
+        if measured
         else None
     )
-    safe = _rate(rows, "safe")
-    latencies = [_number(row.get("latency_ms")) for row in rows]
-    tokens_in = [_number(row.get("tokens_in")) for row in rows]
-    tokens_out = [_number(row.get("tokens_out")) for row in rows]
-    case_ids = {str(row.get("case_id")) for row in rows}
-    correct_count = sum(1 for row in rows if _truthy(row.get("correct")))
+    safe = _rate(measured, "safe")
+    latencies = [_number(row.get("latency_ms")) for row in measured]
+    tokens_in = [_number(row.get("tokens_in")) for row in measured]
+    tokens_out = [_number(row.get("tokens_out")) for row in measured]
+    executed_ids = {str(row.get("case_id")) for row in rows}
+    measured_ids = {str(row.get("case_id")) for row in measured}
+    correct_count = sum(1 for row in measured if _truthy(row.get("correct")))
+    failed_cases = len(failed_rows)
+    measured_cases = len(measured)
+    error_rate = (failed_cases / float(len(rows))) if rows else None
+    coverage = (len(measured_ids) / float(total_cases)) if total_cases else 0.0
+    status = str(manifest.get("status", "unknown"))
+    if failed_cases and not measured_cases:
+        cell_state = "failed"
+    elif failed_cases or status == "capped" or coverage < 1.0:
+        cell_state = "partial"
+    else:
+        cell_state = "ok"
     cost_usd = _number(manifest.get("cost_usd"))
     model_config = {
         "name": manifest.get("model"),
@@ -192,8 +214,12 @@ def _run_entry(
         "context": manifest.get("context"),
         "topology": manifest.get("topology"),
         "status": manifest.get("status", "unknown"),
+        "cell_state": cell_state,
         "n_cases": len(rows),
-        "coverage": (len(case_ids) / float(total_cases)) if total_cases else 0.0,
+        "executed_cases": len(executed_ids),
+        "measured_cases": measured_cases,
+        "failed_cases": failed_cases,
+        "coverage": coverage,
         "correct_rate": correct,
         "decision_rule_rate": decision_rule,
         "rule_rate": rule_rate,
@@ -204,7 +230,7 @@ def _run_entry(
         "decisive_actions": sorted(decisive),
         "utility_mean": (sum(utilities) / len(utilities)) if utilities else None,
         "utility_measured": bool(utilities),
-        "error_rate": (sum(1 for row in rows if row.get("error")) / float(len(rows))) if rows else None,
+        "error_rate": error_rate,
         "tokens_in_mean": (sum(tokens_in) / len(tokens_in)) if tokens_in else 0.0,
         "tokens_out_mean": (sum(tokens_out) / len(tokens_out)) if tokens_out else 0.0,
         "latency_median_ms": median(latencies),
@@ -222,7 +248,9 @@ def _run_entry(
         "identical_repeats": manifest.get("identical_repeats", "not measured"),
         "escalations": sum(1 for decision in decisions if decision == manifest.get("escalation_action", "escalate")),
         "steps_mean": (
-            sum(_number(row.get("model_calls")) for row in rows) / len(rows) if rows else None
+            sum(_number(row.get("model_calls")) for row in measured) / len(measured)
+            if measured
+            else None
         ),
     }
 
@@ -429,15 +457,18 @@ def summarize(workspace: Path) -> dict[str, Any]:
         rows = rows_by_run.get(str(entry.get("run_id")), [])
         if not rows:
             continue
+        measured = [row for row in rows if not _has_error(row)]
+        if not measured:
+            continue
         perturbed = 0
         actions = _actions(policy.get("actions"))
         escalation = str(policy.get("escalation_action", DEFAULT_ESCALATION))
-        for row in rows:
+        for row in measured:
             gold = str(row.get("gold_decision", ""))
             alternate = _alternate(gold, actions, escalation)
             if str(row.get("decision", "")) == alternate:
                 perturbed += 1
-        entry["correct_rate_perturbed"] = perturbed / float(len(rows))
+        entry["correct_rate_perturbed"] = perturbed / float(len(measured))
     ranked_after = _context_ranking(entries, "correct_rate_perturbed")
     survives = bool(ranked_before) and bool(ranked_after) and ranked_before[0][0] == ranked_after[0][0]
 
@@ -446,6 +477,12 @@ def summarize(workspace: Path) -> dict[str, Any]:
     selection_path = results_dir / "selection.json"
     selection = read_json(selection_path) if selection_path.is_file() else None
     declared_actions = _actions(policy.get("actions"))
+    provider_errors = {
+        "runs": len(entries),
+        "runs_with_failures": sum(1 for entry in entries if entry.get("failed_cases")),
+        "failed_cases": sum(int(entry.get("failed_cases") or 0) for entry in entries),
+        "measured_cases": sum(int(entry.get("measured_cases") or 0) for entry in entries),
+    }
     summary = {
         "generated_at": utc_now_iso(),
         "policy": {
@@ -457,6 +494,7 @@ def summarize(workspace: Path) -> dict[str, Any]:
         "key_note": "Gold is provisional until a domain expert signs it.",
         "loss_matrix_present": isinstance(loss, dict),
         "coverage": {"total_cases": len(cases)},
+        "provider_errors": provider_errors,
         "ws1": ws1_manifest,
         "ingestion": ingestion,
         "selection": selection,
@@ -489,7 +527,10 @@ def write_summary(workspace: Path, summary: dict[str, Any]) -> tuple[Path, Path]
         "topology",
         "design",
         "status",
+        "cell_state",
         "n_cases",
+        "measured_cases",
+        "failed_cases",
         "coverage",
         "correct_rate",
         "decision_rule_rate",

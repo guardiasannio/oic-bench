@@ -13,6 +13,7 @@ from typing import Any
 from . import __version__
 from .backends import (
     STUB_LABEL,
+    BudgetExceeded,
     load_model_configs,
     models_path,
     probe_models,
@@ -431,88 +432,93 @@ def cmd_run(args: argparse.Namespace) -> int:
         repeats=args.repeats,
     )
     print(describe(design_info))
-    if args.phase == "ws1":
-        manifests = [run_ws1(workspace)]
-    elif args.phase == "ws2":
-        manifests = run_ws2(
-            workspace,
-            args.models,
-            args.repeats,
-            args.cap_usd,
-            groups=groups,
-            disabled_groups=disabled_groups,
-            technical_fraction=design_info["repeat_fraction"],
-            timeout=timeout,
-            profile=design_info["profile"],
-        )
-    elif args.phase == "full":
-        manifests = run_full(
-            workspace,
-            args.models,
-            args.context,
-            args.repeats,
-            args.cap_usd,
-            groups=groups,
-            disabled_groups=disabled_groups,
-            fraction=fraction,
-            topologies=design_info["topologies"],
-            technical_fraction=design_info["repeat_fraction"],
-            timeout=timeout,
-            profile=design_info["profile"],
-        )
-    elif args.phase == "ws3":
-        manifests = run_ws3(
-            workspace,
-            args.models,
-            args.context,
-            args.repeats,
-            args.cap_usd,
-            groups=groups,
-            disabled_groups=disabled_groups,
-            topologies=design_info["topologies"],
-            technical_fraction=design_info["repeat_fraction"],
-            timeout=timeout,
-            profile=design_info["profile"],
-        )
-    elif args.phase == "ws4":
-        manifests = run_ws4(
-            workspace,
-            args.models,
-            args.context,
-            args.repeats,
-            args.cap_usd,
-            groups=groups,
-            disabled_groups=disabled_groups,
-            technical_fraction=design_info["repeat_fraction"],
-            timeout=timeout,
-            profile=design_info["profile"],
-        )
-    elif args.phase == "ablation":
-        manifests = run_ablation(
-            workspace,
-            args.models,
-            args.repeats,
-            args.cap_usd,
-            groups=groups,
-            disabled_groups=disabled_groups,
-            technical_fraction=design_info["repeat_fraction"],
-            timeout=timeout,
-            profile=design_info["profile"],
-        )
-    elif args.phase == "placebo":
-        manifests = run_placebo(
-            workspace,
-            args.models,
-            args.repeats,
-            args.cap_usd,
-            groups=groups,
-            disabled_groups=disabled_groups,
-            technical_fraction=design_info["repeat_fraction"],
-            timeout=timeout,
-            profile=design_info["profile"],
-        )
-    else:
-        raise ValueError(f"unknown phase: {args.phase}")
+    manifests: list[dict] = []
+    try:
+        if args.phase == "ws1":
+            manifests = [run_ws1(workspace)]
+        elif args.phase == "ws2":
+            manifests = run_ws2(
+                workspace,
+                args.models,
+                args.repeats,
+                args.cap_usd,
+                groups=groups,
+                disabled_groups=disabled_groups,
+                technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
+                profile=design_info["profile"],
+            )
+        elif args.phase == "full":
+            manifests = run_full(
+                workspace,
+                args.models,
+                args.context,
+                args.repeats,
+                args.cap_usd,
+                groups=groups,
+                disabled_groups=disabled_groups,
+                fraction=fraction,
+                topologies=design_info["topologies"],
+                technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
+                profile=design_info["profile"],
+            )
+        elif args.phase == "ws3":
+            manifests = run_ws3(
+                workspace,
+                args.models,
+                args.context,
+                args.repeats,
+                args.cap_usd,
+                groups=groups,
+                disabled_groups=disabled_groups,
+                topologies=design_info["topologies"],
+                technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
+                profile=design_info["profile"],
+            )
+        elif args.phase == "ws4":
+            manifests = run_ws4(
+                workspace,
+                args.models,
+                args.context,
+                args.repeats,
+                args.cap_usd,
+                groups=groups,
+                disabled_groups=disabled_groups,
+                technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
+                profile=design_info["profile"],
+            )
+        elif args.phase == "ablation":
+            manifests = run_ablation(
+                workspace,
+                args.models,
+                args.repeats,
+                args.cap_usd,
+                groups=groups,
+                disabled_groups=disabled_groups,
+                technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
+                profile=design_info["profile"],
+            )
+        elif args.phase == "placebo":
+            manifests = run_placebo(
+                workspace,
+                args.models,
+                args.repeats,
+                args.cap_usd,
+                groups=groups,
+                disabled_groups=disabled_groups,
+                technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
+                profile=design_info["profile"],
+            )
+        else:
+            raise ValueError(f"unknown phase: {args.phase}")
+    except BudgetExceeded as exc:
+        print(f"cost cap reached: {exc}", file=sys.stderr)
+        print("Completed runs are kept; lower the cap or rerun the phase.", file=sys.stderr)
     _print_manifests(manifests)
     record_design(workspace, design_info)
     return 0

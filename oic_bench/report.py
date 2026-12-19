@@ -1076,6 +1076,7 @@ def render_html(summary: dict[str, Any]) -> str:
     actual_key = _report_key(summary)
     key_status = actual_key["status"]
     key_source = actual_key["source"]
+    key_label = "MIXED (PROVISIONAL)" if key_source == "mixed" else key_status
     # A confirmatory label requires both the met preconditions and scores that
     # actually used the signed key. Preconditions alone are not enough.
     confirmatory = design_status == "confirmatory" and key_status == "SIGNED"
@@ -1320,7 +1321,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
     <p class="lede">Does context engineering improve agent decisions when model and prompt are fixed? One frozen bed, four representations, nine topologies, three run metrics.</p>
   </div>
   <div class="badges">
-    <span class="badge{key_badge_class}">KEY: {key_status}</span>
+    <span class="badge{key_badge_class}">KEY: {key_label}</span>
     <span class="badge">design: {html.escape(design_status)}</span>
     <span class="badge">offline report</span>
     <span class="badge">{total_runs} run artifacts</span>
@@ -1428,7 +1429,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 
 <footer>
   <p>Generated {generated}. Harness fingerprint <code>{html.escape(fingerprint)}</code>. Git commit <code>{html.escape(commit)}</code>.</p>
-  <p>Design: <strong>{html.escape(design_status)}</strong>. Key status: <strong>{key_status}</strong>. Circular rules reference declared. Safe &ne; correct. Reproducibility &ne; robustness.</p>
+  <p>Design: <strong>{html.escape(design_status)}</strong>. Key status: <strong>{key_label}</strong>. Circular rules reference declared. Safe &ne; correct. Reproducibility &ne; robustness.</p>
 </footer>
 </main>
 <script>

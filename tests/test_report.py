@@ -164,6 +164,16 @@ class ReportProviderErrorTests(unittest.TestCase):
         self.assertIn("not measured", html)
 
 
+class ReportMixedKeyTests(unittest.TestCase):
+    def test_mixed_key_runs_are_not_labelled_provisional_only(self) -> None:
+        signed = _entry("m", phase="ws2")
+        signed["key_source"] = "signed"
+        engine = _entry("m", phase="ws2")
+        engine["key_source"] = "engine-PROVISIONAL"
+        html = render_html(_summary([signed, engine]))
+        self.assertIn("KEY: MIXED (PROVISIONAL)", html)
+
+
 class ReportFloorTests(unittest.TestCase):
     def test_a_policy_without_a_no_action_does_not_use_the_escalation_floor(self) -> None:
         summary = _summary([_entry("m", phase="ws2", correct=0.7)])

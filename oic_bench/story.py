@@ -227,6 +227,17 @@ a { color: var(--accent); }
 </section>
 
 <section>
+  <h2>Combinations, not best-of</h2>
+  <p class="lede">There is no best model and no best topology in this pilot. The answer is a combination of model, context and reasoning. A higher model or a fancier topology can be worse in the wrong combination; the same layer can lift the smaller model and hurt the stronger one.</p>
+  $best_value
+  $combinations
+  <h3>Model × context, same single call</h3>
+  $model_context
+  <h3>Topology is not a winner</h3>
+  $topology
+</section>
+
+<section>
   <h2>Every run</h2>
   <p class="muted">Coverage is declared. A partial run says partial; a failed run stays in the table.</p>
   $runs_table
@@ -393,6 +404,190 @@ def _representative_case(cases: list[dict[str, Any]]) -> dict[str, Any]:
     return cases[0]
 
 
+def _combo_entries(summary: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        entry
+        for entry in summary.get("runs", [])
+        if entry.get("phase") in {"full", "ws3", "ws4"}
+        and entry.get("model")
+        and entry.get("context")
+        and entry.get("topology")
+        and int(entry.get("measured_cases") or 0) > 0
+    ]
+
+
+def _combo_label(entry: dict[str, Any]) -> str:
+    return f"{entry.get('model')} · {entry.get('context')} · {entry.get('topology')}"
+
+
+def _money(value: Any) -> str:
+    return "not measured" if value is None else f"${float(value):.3f}"
+
+
+def _count_rate(entry: dict[str, Any]) -> str:
+    measured = int(entry.get("measured_cases") or 0)
+    correct = int(entry.get("correct_count") or 0)
+    return f"{correct}/{measured}" if measured else "not measured"
+
+
+def _best_value_html(summary: dict[str, Any]) -> str:
+    entries = _combo_entries(summary)
+    if not entries:
+        return "<p>not measured</p>"
+    ranked = sorted(
+        entries,
+        key=lambda entry: (
+            -float(entry.get("correct_rate") or 0.0),
+            -float(entry.get("decision_rule_rate") or 0.0),
+            float(entry.get("cost_per_correct_usd") or 0.0),
+        ),
+    )
+    best = ranked[0]
+    correct_entries = [
+        entry
+        for entry in entries
+        if int(entry.get("correct_count") or 0) > 0
+        and entry.get("cost_per_correct_usd") is not None
+    ]
+    cheapest = min(
+        correct_entries,
+        key=lambda entry: (
+            float(entry.get("cost_per_correct_usd") or 0.0),
+            -float(entry.get("correct_rate") or 0.0),
+            -float(entry.get("decision_rule_rate") or 0.0),
+        ),
+        default=None,
+    )
+
+    def card(title: str, entry: dict[str, Any] | None, note: str) -> str:
+        if entry is None:
+            return f'<div class="card"><h3>{title}</h3><p>not measured</p></div>'
+        return (
+            f'<div class="card"><h3>{title}</h3>'
+            f'<p><strong>{html.escape(_combo_label(entry))}</strong></p>'
+            f"<p>{_count_rate(entry)} correct · decision+rule "
+            f"{float(entry.get('decision_rule_rate') or 0.0) * 100:.1f}% · "
+            f"{_money(entry.get('cost_per_correct_usd'))} per correct answer · "
+            f"p95 {float(entry.get('latency_p95_ms') or 0.0):.0f} ms</p>"
+            f'<p class="small muted">{note}</p></div>'
+        )
+
+    return (
+        '<div class="grid cols-2">'
+        + card(
+            "Best accuracy combination",
+            best,
+            "Highest measured correct rate; ties broken by decision+rule and then cost.",
+        )
+        + card(
+            "Cheapest correct combination",
+            cheapest,
+            "Lowest cost per correct answer among measured combinations. Local $0 is "
+            "marginal compute, not a full TCO.",
+        )
+        + "</div>"
+    )
+
+
+def _combination_table(summary: dict[str, Any]) -> str:
+    entries = _combo_entries(summary)
+    if not entries:
+        return "<p>not measured</p>"
+    ordered = sorted(
+        entries,
+        key=lambda entry: (
+            -float(entry.get("correct_rate") or 0.0),
+            -float(entry.get("decision_rule_rate") or 0.0),
+            float(entry.get("cost_per_correct_usd") or 0.0),
+        ),
+    )[:12]
+    rows = []
+    for entry in ordered:
+        rows.append(
+            "<tr>"
+            f"<td>{html.escape(str(entry.get('model')))}</td>"
+            f"<td>{html.escape(str(entry.get('context')))}</td>"
+            f"<td>{html.escape(str(entry.get('topology')))}</td>"
+            f"<td>{_count_rate(entry)}</td>"
+            f"<td>{float(entry.get('decision_rule_rate') or 0.0) * 100:.1f}%</td>"
+            f"<td>{_money(entry.get('cost_per_correct_usd'))}</td>"
+            f"<td>{float(entry.get('latency_p95_ms') or 0.0):.0f} ms</td>"
+            "</tr>"
+        )
+    return (
+        '<p class="small muted">Ranked measured combinations only; the design is '
+        "fractional, so a missing cell is not zero. A combination is model + context + "
+        'reasoning topology, not a single winner.</p>'
+        '<div class="table-wrap"><table><thead><tr><th>Model</th><th>Context</th>'
+        "<th>Topology</th><th>Correct</th><th>Decision+rule</th><th>USD / correct</th>"
+        "<th>p95 latency</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+    )
+
+
+def _model_context_table(summary: dict[str, Any]) -> str:
+    ws2 = [
+        entry
+        for entry in summary.get("runs", [])
+        if entry.get("phase") == "ws2"
+        and entry.get("topology") == "single_call"
+        and int(entry.get("measured_cases") or 0) > 0
+    ]
+    if not ws2:
+        return "<p>not measured</p>"
+    models = sorted({str(entry.get("model")) for entry in ws2})
+    contexts = ["A_raw", "B_curated", "C_wiki", "D_graph"]
+    rows = []
+    for model in models:
+        cells = []
+        for context in contexts:
+            entry = next(
+                (item for item in ws2 if item.get("model") == model and item.get("context") == context),
+                None,
+            )
+            cells.append(f"<td>{_count_rate(entry) if entry else '—'}</td>")
+        rows.append(f"<tr><td>{html.escape(model)}</td>{''.join(cells)}</tr>")
+    return (
+        '<p class="small muted">WS2 single_call, every selected model. D_graph is the '
+        "only context that is 12/12 for all measured models; the other cells show where "
+        "the representation still loses a case.</p>"
+        '<div class="table-wrap"><table><thead><tr><th>Model</th>'
+        + "".join(f"<th>{context}</th>" for context in contexts)
+        + "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+    )
+
+
+def _topology_table(summary: dict[str, Any]) -> str:
+    entries = _combo_entries(summary)
+    if not entries:
+        return "<p>not measured</p>"
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for entry in entries:
+        grouped.setdefault(str(entry.get("topology")), []).append(entry)
+    rows = []
+    for topology, items in sorted(
+        grouped.items(),
+        key=lambda pair: -sum(float(item.get("correct_rate") or 0.0) for item in pair[1]) / len(pair[1]),
+    ):
+        mean = sum(float(item.get("correct_rate") or 0.0) for item in items) / len(items)
+        rows.append(
+            "<tr>"
+            f"<td>{html.escape(topology)}</td>"
+            f"<td>{len(items)}</td>"
+            f"<td>{mean * 100:.1f}%</td>"
+            f"<td>{sum(int(item.get('failed_cases') or 0) for item in items)}</td>"
+            "</tr>"
+        )
+    return (
+        '<p class="small muted">Topology alone is not a ranking: each row has a handful '
+        "of cells and a different model/context mix. The spread is a signal to test the "
+        "combination, not a winner to adopt.</p>"
+        '<div class="table-wrap"><table><thead><tr><th>Topology</th><th>Cells</th>'
+        "<th>Mean correct</th><th>Failed cases</th></tr></thead><tbody>"
+        + "".join(rows)
+        + "</tbody></table></div>"
+    )
+
+
 def write_story(root: Path, summary: dict[str, Any], description: str | None = None) -> Path:
     root = root.resolve()
     data_dir = root / "data"
@@ -463,6 +658,10 @@ def write_story(root: Path, summary: dict[str, Any], description: str | None = N
         generated=utc_now_iso(),
         findings=finding_html,
         recommendation=html.escape(recommendation),
+        best_value=_best_value_html(summary),
+        combinations=_combination_table(summary),
+        model_context=_model_context_table(summary),
+        topology=_topology_table(summary),
         description=html.escape(_description(root, policy, description)),
         actions=html.escape(", ".join(str(item) for item in policy.get("actions", []))),
         required=html.escape(", ".join(str(item) for item in policy.get("required_kinds", []))),

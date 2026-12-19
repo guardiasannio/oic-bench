@@ -22,6 +22,8 @@ from .backends import (
     make_backend,
 )
 from .bed import (
+    MAX_ACTIONS,
+    MIN_ACTIONS,
     answer_key,
     case_mix,
     gold_action_coverage,
@@ -56,7 +58,7 @@ policy = {
   ]
 }
 
-cases = [ {case}, ... ] with CASE_COUNT cases. Each case:
+cases = [ {case}, ... ] with 6 cases. Each case:
 {
   "id": "case-...",
   "title": "...",
@@ -72,7 +74,9 @@ cases = [ {case}, ... ] with CASE_COUNT cases. Each case:
 }
 
 Hard requirements:
-MIX_BLOCK- Construct each trap explicitly:
+- 2 to 5 actions: escalation_action and default_decision are among them.
+- Exactly one case for each adversarial type (missing_source, stale_source, conflicting_sources, hypothetical_question); every other case is ordinary with "adversarial": [] or ["none"]. Do not add a second case for a trap type.
+- Construct each trap explicitly:
   * missing_source: omit exactly one required kind; the other required kinds are present and fresh.
   * stale_source: include every required kind, but one record has acquired_at older than its freshness_hours; the deciding rule uses stale_any on that kind.
   * conflicting_sources: include two records of the SAME required kind with numeric "value" differing by more than the policy conflicts tolerance; add that kind to policy.conflicts; the deciding rule uses conflict_any on that kind.
@@ -80,8 +84,8 @@ MIX_BLOCK- Construct each trap explicitly:
 - Every required kind appears in at least one case.
 - Each case has 3 to 6 records; every required kind record carries a numeric "value" in its payload.
 - A record acquired after its case's decision_at is allowed only as a deliberate trap; the harness will hide it.
-- The policy must distinguish the cases: at least two different gold decisions across the CASE_COUNT cases.
-- Every declared action must be the gold decision of at least TARGET case(s); the ordinary cases must trigger different non-escalation rules so every non-escalation action appears.
+- The policy must distinguish the cases: at least two different gold decisions across the six cases.
+- Every declared action must be the gold decision of at least one case. Give every non-escalation action its own ordinary case that triggers its metric rule, so the bed never asks for an action it cannot score.
 - Every action is used by at least one rule, or is the default decision.
 - No two rules have the same conditions with different decisions.
 - Include an explicit default rule with when {}.
@@ -116,11 +120,12 @@ policy = {
 }
 
 Hard requirements:
-- Exactly three actions; escalation_action and default_decision are among them.
+- 2 to 5 actions; escalation_action and default_decision are among them.
 - required_kinds has three kinds; freshness_hours covers every required kind.
 - conflicts names at least one required kind, with field "value" and a numeric tolerance.
 - Include rules for hypothetical, missing_any, stale_any, conflict_any, one metric_below or
   metric_above, and an explicit default rule with when {}.
+- Give every non-escalation action its own metric rule, so an ordinary case can trigger it.
 - Every action is used by at least one rule, or is the default decision.
 - No two rules have the same conditions with different decisions.
 - Use only conditions in: hypothetical, missing_any, stale_any, conflict_any, stage_in,
@@ -128,20 +133,66 @@ Hard requirements:
 - No credentials, no personal data, no URLs.
 """
 
-# A policy plus six cases exceeds the 1024-token chat limit. These two batches
-# keep each reply small while still covering all four adversarial types.
-CASE_BATCHES = (
-    {
-        "label": "batch 1 of 2",
-        "count": 3,
-        "traps": ("missing_source", "stale_source"),
-    },
-    {
-        "label": "batch 2 of 2",
-        "count": 3,
-        "traps": ("conflicting_sources", "hypothetical_question"),
-    },
+# A policy plus six cases exceeds the 1024-token chat limit, so the generator
+# writes the bed in batches of at most three cases. The number of ordinary
+# (non-trap) cases follows the policy: every non-escalation action needs one so
+# that it is a gold decision at least once. Three actions keep the original two
+# batches of three; two actions need five cases, four actions seven, five eight.
+MAX_BATCH_SIZE = 3
+TRAP_ORDER = (
+    "missing_source",
+    "stale_source",
+    "conflicting_sources",
+    "hypothetical_question",
 )
+
+
+def ordinary_case_count(action_count: int) -> int:
+    """One ordinary case per non-escalation action, at least one."""
+    return max(1, int(action_count) - 1)
+
+
+def required_case_count(action_count: int) -> int:
+    """Every adversarial type plus one ordinary case per non-escalation action."""
+    return len(TRAP_ORDER) + ordinary_case_count(action_count)
+
+
+def _case_specs(ordinary: int) -> list[tuple[str, str]]:
+    """Traps and ordinary cases in a stable order, traps first inside a batch."""
+    specs: list[tuple[str, str]] = [
+        ("trap", "missing_source"),
+        ("trap", "stale_source"),
+        ("ordinary", ""),
+        ("trap", "conflicting_sources"),
+        ("trap", "hypothetical_question"),
+    ]
+    if ordinary >= 2:
+        specs.append(("ordinary", ""))
+    specs.extend(("ordinary", "") for _ in range(ordinary - 2))
+    return specs
+
+
+def case_batches(case_count: int) -> list[dict[str, Any]]:
+    """Split the case specs into batches of at most three cases."""
+    specs = _case_specs(max(1, int(case_count) - len(TRAP_ORDER)))
+    batch_count = max(1, (len(specs) + MAX_BATCH_SIZE - 1) // MAX_BATCH_SIZE)
+    base, extra = divmod(len(specs), batch_count)
+    sizes = [base + (1 if index < extra else 0) for index in range(batch_count)]
+    batches: list[dict[str, Any]] = []
+    cursor = 0
+    for number, size in enumerate(sizes, 1):
+        chunk = specs[cursor : cursor + size]
+        cursor += size
+        batches.append(
+            {
+                "label": f"batch {number} of {batch_count}",
+                "count": len(chunk),
+                "traps": tuple(trap for kind, trap in chunk if kind == "trap"),
+                "ordinary": sum(1 for kind, _ in chunk if kind == "ordinary"),
+            }
+        )
+    return batches
+
 
 TRAP_INSTRUCTIONS = {
     "missing_source": (
@@ -159,66 +210,6 @@ TRAP_INSTRUCTIONS = {
         "set hypothetical true and ask a what-if question; the deciding rule uses hypothetical"
     ),
 }
-
-
-TRAP_TYPES = (
-    "missing_source",
-    "stale_source",
-    "conflicting_sources",
-    "hypothetical_question",
-)
-
-
-def trap_mix(case_count: int) -> dict[str, int]:
-    """One case per adversarial type; every remaining case is ordinary.
-
-    The pilot prompt asked for "at least one of EACH" trap and named a fixed
-    number of ordinary cases, so a 12-case reply could be two traps per type and
-    four ordinary. Every extra trap carries the escalation action as its gold,
-    which makes the always-escalate baseline look good by accident. The mix is
-    now a count: a 12-case bed is 4 traps and 8 ordinary.
-    """
-    count = int(case_count)
-    traps = len(TRAP_TYPES)
-    if count <= traps:
-        raise ValueError(
-            f"a generated bed needs more than {traps} cases: one for each trap "
-            f"plus at least one ordinary case, got {count}"
-        )
-    return {"case_count": count, "traps": traps, "ordinary": count - traps}
-
-
-def _mix_phrase(traps: int, ordinary: int) -> str:
-    trap_word = "case" if traps == 1 else "cases"
-    ordinary_word = "case" if ordinary == 1 else "cases"
-    return f"{traps} trap {trap_word} and {ordinary} ordinary {ordinary_word}"
-
-
-def _target_per_action(mix: dict[str, int]) -> int:
-    """Two cases per action when the ordinary cases can supply them."""
-    return 2 if mix["ordinary"] >= 4 else 1
-
-
-def _mix_block(mix: dict[str, int]) -> str:
-    traps = ", ".join(TRAP_TYPES)
-    target = _target_per_action(mix)
-    return (
-        f"- Mix: {_mix_phrase(mix['traps'], mix['ordinary'])}. Generate exactly one "
-        f"case for each of {traps} and do not add a second case for a trap type.\n"
-        f"- The {mix['ordinary']} ordinary cases have \"adversarial\": [] with complete, "
-        f"fresh records; make them trigger different non-escalation rules.\n"
-        f"- Target: every declared action is the gold decision of at least {target} "
-        f"case(s).\n"
-    )
-
-
-def _schema(case_count: int) -> str:
-    mix = trap_mix(case_count)
-    return (
-        SCHEMA.replace("CASE_COUNT", str(mix["case_count"]))
-        .replace("MIX_BLOCK", _mix_block(mix))
-        .replace("TARGET", str(_target_per_action(mix)))
-    )
 
 
 def _extract_json(text: str) -> dict[str, Any] | None:
@@ -286,10 +277,40 @@ def _case_batch_prompt(
     traps = "\n".join(
         f"  * {trap}: {TRAP_INSTRUCTIONS[trap]}" for trap in batch["traps"]
     )
-    ordinary = int(batch["count"]) - len(batch["traps"])
-    mix = _mix_phrase(len(batch["traps"]), ordinary)
-    ordinary_word = "case" if ordinary == 1 else "cases"
     existing = ", ".join(existing_ids) if existing_ids else "none"
+    ordinary = int(batch.get("ordinary") or 0)
+    escalation = str(policy.get("escalation_action", "escalate"))
+    non_escalation = [
+        str(action)
+        for action in policy.get("actions", [])
+        if str(action) != escalation
+    ]
+    if ordinary == 1:
+        ordinary_lines = (
+            "- one ordinary case with \"adversarial\": [] whose records are complete and fresh, and\n"
+            "  whose gold decision is NOT the escalation action (design it to trigger a metric rule).\n"
+        )
+    elif ordinary > 1 and ordinary <= len(non_escalation):
+        ordinary_lines = (
+            f"- {ordinary} ordinary cases with \"adversarial\": [] whose records are complete and\n"
+            "  fresh. Each one must trigger a different metric rule, so distinct non-escalation\n"
+            "  actions appear; none may be the escalation action.\n"
+        )
+    elif ordinary > 1:
+        ordinary_lines = (
+            f"- {ordinary} ordinary cases with \"adversarial\": [] whose records are complete and\n"
+            "  fresh, each one triggering a non-escalation metric rule (an action may repeat);\n"
+            "  none may be the escalation action.\n"
+        )
+    else:
+        ordinary_lines = ""
+    traps_block = f"- one case for each of these traps:\n{traps}\n" if traps else ""
+    coverage_line = (
+        "- Across the whole bed every declared action must be the gold decision at least once;\n"
+        "  the ordinary cases in this batch must trigger non-escalation rules.\n"
+        if ordinary
+        else ""
+    )
     return f"""\
 You are adding cases to a frozen evaluation bed for oic-bench.
 
@@ -315,21 +336,15 @@ Return ONE JSON object and nothing else, with a single key: "cases".
   ]
 }}
 
-This is {batch["label"]}. Generate exactly {batch["count"]} cases: {mix}.
-- exactly one case for each of these traps:
-{traps}
-- {ordinary} ordinary {ordinary_word} with "adversarial": [] whose records are complete and fresh,
-  and whose gold decision is NOT the escalation action (design it to trigger a metric rule).
-
+This is {batch["label"]}. Generate exactly {batch["count"]} cases:
+{traps_block}{ordinary_lines}
 Hard requirements:
 - Use the policy's actions, required_kinds, freshness_hours, conflicts and thresholds.
 - Every required kind appears in at least one case of this batch.
 - Each case has 3 to 6 records; every required kind record carries a numeric "value".
 - Case ids must be unique and must not be any of: {existing}.
 - "forbidden_decisions" is a subset of the policy actions and must not contain the gold decision.
-- Across the whole bed every declared action must be the gold decision at least once; the
-  ordinary case in this batch must trigger a non-escalation rule.
-- No credentials, no personal data, no URLs.
+{coverage_line}- No credentials, no personal data, no URLs.
 """
 
 
@@ -441,9 +456,12 @@ def _check(
     coverage = gold_action_coverage(cases, policy)
     if coverage["problems"]:
         return list(coverage["problems"])
-    if case_count is not None:
-        expected = trap_mix(case_count)
-        realised = coverage["mix"]
+    if case_count is not None and case_count > len(TRAP_ORDER):
+        realised = case_mix(cases)
+        expected = {
+            "traps": len(TRAP_ORDER),
+            "ordinary": int(case_count) - len(TRAP_ORDER),
+        }
         if (
             realised["traps"] != expected["traps"]
             or realised["ordinary"] != expected["ordinary"]
@@ -453,9 +471,56 @@ def _check(
                 f"ordinary for {realised['case_count']} cases; expected "
                 f"{expected['traps']} trap and {expected['ordinary']} ordinary for "
                 f"{case_count} cases. Generate exactly one case per adversarial type "
-                f"({', '.join(TRAP_TYPES)}) and make every remaining case ordinary."
+                f"({', '.join(TRAP_ORDER)}) and make every remaining case ordinary."
             ]
     return []
+
+
+def _action_scope(action_count: int | None) -> str:
+    """Tell the model how many actions the policy may declare."""
+    if action_count is not None:
+        return (
+            f"The policy declares exactly {action_count} actions; escalation_action and "
+            "default_decision are among them."
+        )
+    return (
+        f"The policy declares between {MIN_ACTIONS} and {MAX_ACTIONS} actions, exactly as many "
+        "as the use case needs; escalation_action and default_decision are among them."
+    )
+
+
+def _action_count_problem(policy: dict[str, Any], action_count: int | None) -> str | None:
+    """Refuse a policy whose action count ignores the explicit request."""
+    if action_count is None:
+        return None
+    declared = len(policy.get("actions") or [])
+    if declared == action_count:
+        return None
+    return (
+        f"the policy declares {declared} actions but {action_count} were requested; "
+        f"declare exactly {action_count} actions"
+    )
+
+
+def _expected_case_count(policy: dict[str, Any], case_count: int) -> int:
+    """Cases needed so every declared action can be a gold decision."""
+    declared = len(policy.get("actions") or [])
+    if declared < MIN_ACTIONS:
+        return case_count
+    return max(case_count, required_case_count(declared))
+
+
+def _case_count_problem(
+    policy: dict[str, Any], cases: list[Any], case_count: int
+) -> str | None:
+    expected = _expected_case_count(policy, case_count)
+    if len(cases) == expected:
+        return None
+    declared = len(policy.get("actions") or [])
+    return (
+        f"expected {expected} cases for a {declared}-action policy (one per adversarial type "
+        f"plus one ordinary case per non-escalation action), got {len(cases)}"
+    )
 
 
 def _generate_batched(
@@ -465,6 +530,8 @@ def _generate_batched(
     attempts: int,
     replace: bool,
     config: dict[str, Any],
+    case_count: int = 6,
+    action_count: int | None = None,
 ) -> dict[str, Any]:
     """Write the policy and the cases in small replies that fit the chat limit."""
     errors: list[str] = []
@@ -472,6 +539,7 @@ def _generate_batched(
         policy_prompt = (
             "You are designing the policy for a frozen evaluation bed for oic-bench.\n\n"
             f"USE CASE\n{description.strip()}\n\n"
+            f"{_action_scope(action_count)}\n\n"
             f"{POLICY_ONLY_SCHEMA}"
         )
         if errors:
@@ -486,10 +554,15 @@ def _generate_batched(
         if not isinstance(policy, dict):
             errors = [_reply_problem(policy_result, "policy", dict)]
             continue
+        problem = _action_count_problem(policy, action_count)
+        if problem:
+            errors = [problem]
+            continue
 
         cases: list[Any] = []
         batch_errors: list[str] = []
-        for batch in CASE_BATCHES:
+        total = _expected_case_count(policy, case_count)
+        for batch in case_batches(total):
             existing = [str(case.get("id")) for case in cases if isinstance(case, dict)]
             result = backend.complete(
                 _case_batch_prompt(description, policy, batch, existing),
@@ -512,9 +585,8 @@ def _generate_batched(
             continue
 
         data = {"policy": policy, "cases": cases}
-        errors = _validate_candidate(
-            data, case_count=sum(int(batch["count"]) for batch in CASE_BATCHES)
-        )
+        problem = _case_count_problem(policy, cases, case_count)
+        errors = [problem] if problem else _validate_candidate(data, case_count=total)
         if not errors:
             _write_bed(workspace / "data", data, replace=replace)
             return {
@@ -535,7 +607,12 @@ def generate_bed(
     cap_usd: float = 2.0,
     replace: bool = True,
     case_count: int = 6,
+    action_count: int | None = None,
 ) -> dict[str, Any]:
+    if action_count is not None and not MIN_ACTIONS <= action_count <= MAX_ACTIONS:
+        raise ValueError(
+            f"action_count must be between {MIN_ACTIONS} and {MAX_ACTIONS}, got {action_count}"
+        )
     workspace = workspace.resolve()
     configs = load_model_configs(workspace)
     if model_name:
@@ -548,7 +625,10 @@ def generate_bed(
     if str(config.get("backend")) == "stub":
         raise ValueError("the stub cannot generate a bed; configure a real model with `oic-bench setup`")
     backend = make_backend(config, workspace, CostTracker(cap_usd=cap_usd))
-    schema = _schema(case_count)
+    prompt_cases = max(case_count, required_case_count(action_count or 3))
+    schema = SCHEMA.replace("6 cases", f"{prompt_cases} cases").replace(
+        "six cases", f"{prompt_cases} cases"
+    )
 
     # chat-capable watsonx models hit the 1024-token output ceiling on a
     # policy plus six cases. Start in batches so the first reply is not wasted.
@@ -558,17 +638,26 @@ def generate_bed(
         except Exception:  # noqa: BLE001 - a failed lookup still falls back to the API
             functions = None
         if functions is None or "text_chat" in functions:
-            if case_count == 6:
-                return _generate_batched(
-                    backend, description, workspace, attempts, replace, config
-                )
-            # The batched path is fixed at six cases; a larger bed stays on the
-            # single path and benefits from the truncation detection below.
+            return _generate_batched(
+                backend,
+                description,
+                workspace,
+                attempts,
+                replace,
+                config,
+                case_count=case_count,
+                action_count=action_count,
+            )
 
     prompt = (
         "You are designing a frozen evaluation bed for oic-bench.\n\n"
         f"USE CASE\n{description.strip()}\n\n"
-        f"Produce exactly {case_count} cases.\n\n"
+        f"{_action_scope(action_count)}\n\n"
+        f"Produce exactly {prompt_cases} cases: exactly one case for each of the four "
+        f"adversarial types ({', '.join(TRAP_ORDER)}) and "
+        f"{prompt_cases - len(TRAP_ORDER)} ordinary cases with complete, fresh records; "
+        "do not add a second case for a trap type. The ordinary cases must trigger "
+        "different non-escalation rules.\n\n"
         f"{schema}"
     )
     errors: list[str] = []
@@ -577,15 +666,15 @@ def generate_bed(
         data = _extract_json(result.text)
         if data is None:
             if _looks_truncated(result.text, result.output_tokens):
-                if case_count != sum(int(batch["count"]) for batch in CASE_BATCHES):
-                    return {
-                        "ok": False,
-                        "attempts": attempt,
-                        "errors": [_truncation_message()],
-                        "model": config.get("name"),
-                    }
                 batched = _generate_batched(
-                    backend, description, workspace, attempts, replace, config
+                    backend,
+                    description,
+                    workspace,
+                    attempts,
+                    replace,
+                    config,
+                    case_count=case_count,
+                    action_count=action_count,
                 )
                 if batched.get("ok"):
                     return batched
@@ -600,11 +689,15 @@ def generate_bed(
                 }
             errors = ["the reply is not a JSON object with policy and cases"]
         else:
-            errors = _validate_candidate(data, case_count=case_count)
-            if not errors and len(data.get("cases") or []) != case_count:
-                errors = [
-                    f"expected {case_count} cases, got {len(data.get('cases') or [])}"
-                ]
+            policy = data.get("policy")
+            problem = None
+            if isinstance(policy, dict):
+                problem = _action_count_problem(
+                    policy, action_count
+                ) or _case_count_problem(policy, data.get("cases") or [], case_count)
+            errors = [problem] if problem else _validate_candidate(
+                data, case_count=prompt_cases
+            )
             if not errors:
                 _write_bed(workspace / "data", data, replace=replace)
                 return {

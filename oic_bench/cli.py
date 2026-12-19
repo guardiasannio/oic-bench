@@ -443,6 +443,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             disabled_groups=disabled_groups,
             technical_fraction=design_info["repeat_fraction"],
             timeout=timeout,
+            profile=design_info["profile"],
         )
     elif args.phase == "full":
         manifests = run_full(
@@ -457,6 +458,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             topologies=design_info["topologies"],
             technical_fraction=design_info["repeat_fraction"],
             timeout=timeout,
+            profile=design_info["profile"],
         )
     elif args.phase == "ws3":
         manifests = run_ws3(
@@ -470,6 +472,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             topologies=design_info["topologies"],
             technical_fraction=design_info["repeat_fraction"],
             timeout=timeout,
+            profile=design_info["profile"],
         )
     elif args.phase == "ws4":
         manifests = run_ws4(
@@ -482,6 +485,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             disabled_groups=disabled_groups,
             technical_fraction=design_info["repeat_fraction"],
             timeout=timeout,
+            profile=design_info["profile"],
         )
     elif args.phase == "ablation":
         manifests = run_ablation(
@@ -493,6 +497,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             disabled_groups=disabled_groups,
             technical_fraction=design_info["repeat_fraction"],
             timeout=timeout,
+            profile=design_info["profile"],
         )
     elif args.phase == "placebo":
         manifests = run_placebo(
@@ -504,6 +509,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             disabled_groups=disabled_groups,
             technical_fraction=design_info["repeat_fraction"],
             timeout=timeout,
+            profile=design_info["profile"],
         )
     else:
         raise ValueError(f"unknown phase: {args.phase}")

@@ -23,6 +23,7 @@ from .report import (
     _findings,
     _keysens_text,
     _mcnemar_table,
+    _report_key,
     _run_table,
 )
 from .util import utc_now_iso
@@ -140,7 +141,7 @@ a { color: var(--accent); }
   <div class="meta">
     <span class="chip">$case_count cases</span>
     <span class="chip">$model_count models</span>
-    <span class="chip">key PROVISIONAL</span>
+    <span class="chip">key $key_status</span>
     <span class="chip">generated $generated</span>
   </div>
 </header>
@@ -233,7 +234,7 @@ a { color: var(--accent); }
   <h2>What this does not claim</h2>
   <div class="callout">
     <ul class="limits">
-      <li>The key is <strong>PROVISIONAL</strong>; no domain expert has signed it.</li>
+      <li>$key_limit</li>
       <li>The rules baseline is circular by construction: it shares the policy with the key.</li>
       <li>Safe is not correct: the always-escalation baseline maxes safety and still decides wrong.</li>
       <li>Reproducibility is not robustness.</li>
@@ -409,11 +410,21 @@ def write_story(root: Path, summary: dict[str, Any], description: str | None = N
     title = f"Enterprise Context Advantage — {domain}"
     fingerprint = next((str(entry.get("fingerprint")) for entry in runs if entry.get("fingerprint")), "not measured")
     commit = next((str(entry.get("git_commit")) for entry in runs if entry.get("git_commit")), "not measured")
+    actual_key = _report_key(summary)
+    key_status = "SIGNED" if actual_key["status"] == "SIGNED" else "PROVISIONAL"
+    key_limit = (
+        "The key is <strong>SIGNED</strong> by a named domain expert; a signed key "
+        "is still one expert's judgment, not ground truth."
+        if key_status == "SIGNED"
+        else "The key is <strong>PROVISIONAL</strong>; no domain expert has signed it."
+    )
     text = TEMPLATE.safe_substitute(
         title=html.escape(title),
         lede=html.escape(_description(root, policy, description)),
         case_count=len(cases),
         model_count=len(models) if models else "not measured",
+        key_status=key_status,
+        key_limit=key_limit,
         generated=utc_now_iso(),
         findings=finding_html,
         recommendation=html.escape(recommendation),

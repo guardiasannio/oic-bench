@@ -665,6 +665,136 @@ def load_signed_gold(data_dir: Path | str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+SIGNED_KEY_STATUSES = {"SIGNED", "APPROVED", "FINAL"}
+PROVISIONAL_KEY_STATUSES = {"", "PROVISIONAL", "DRAFT", "UNSIGNED", "PENDING"}
+ENGINE_KEY_SOURCE = "engine-PROVISIONAL"
+SIGNED_KEY_SOURCE = "signed"
+
+
+def is_signed_record(record: dict[str, Any] | None) -> bool:
+    """True when a signed artifact names its signer and is not provisional.
+
+    The gold key and the loss matrix share this rule, so the design checklist
+    and the scoring path cannot disagree about what "signed" means.
+    """
+    if not isinstance(record, dict):
+        return False
+    status = str(record.get("status") or "").strip().upper()
+    if status in PROVISIONAL_KEY_STATUSES or status not in SIGNED_KEY_STATUSES:
+        return False
+    return bool(
+        str(record.get("signed_by") or "").strip()
+        or str(record.get("signature") or "").strip()
+    )
+
+
+def signed_gold_problem(
+    gold: dict[str, Any] | None, cases: list[dict[str, Any]]
+) -> str | None:
+    """Why a signed key cannot be used for scoring, or ``None`` when it can."""
+    if not isinstance(gold, dict):
+        return "missing signed gold key: data/gold_key.json"
+    status = str(gold.get("status") or "missing").strip().upper() or "missing"
+    if not is_signed_record(gold):
+        return (
+            f"gold key is {status or 'missing'}, not signed by a named expert "
+            "(data/gold_key.json)"
+        )
+    entries = gold.get("cases")
+    if not isinstance(entries, dict) or not entries:
+        return "signed gold key has no cases object"
+    covered = {str(key) for key in entries}
+    missing_cases = sorted(
+        str(case.get("id")) for case in cases if str(case.get("id")) not in covered
+    )
+    if missing_cases:
+        return (
+            "signed gold key does not cover cases: " + ", ".join(missing_cases)
+        )
+    for case in cases:
+        case_id = str(case.get("id"))
+        entry = entries.get(case_id)
+        if not isinstance(entry, dict):
+            return f"signed gold key entry {case_id} is not an object"
+        if not str(entry.get("decision") or "").strip():
+            return f"signed gold key entry {case_id} has no decision"
+        if not str(entry.get("rule") or "").strip():
+            return f"signed gold key entry {case_id} has no rule"
+    return None
+
+
+def resolve_gold_key(
+    cases: list[dict[str, Any]],
+    policy: dict[str, Any],
+    data_dir: Path | str,
+    *,
+    prefer_signed: bool = True,
+) -> dict[str, Any]:
+    """The key a run scores against, with provenance.
+
+    A usable ``data/gold_key.json`` replaces the engine's decisions and rules
+    when ``prefer_signed`` is true (a main run). A pilot keeps the engine key
+    by design; when no signed key is usable the engine key is the only option.
+    The returned ``source`` is what the manifest records, so a run can never
+    claim a signed key it did not score against.
+    """
+    engine = answer_key(cases, policy)
+    signed = load_signed_gold(data_dir)
+    problem = signed_gold_problem(signed, cases)
+    if prefer_signed and problem is None and isinstance(signed, dict):
+        entries = signed["cases"]
+        merged: dict[str, Any] = {}
+        for case in cases:
+            case_id = str(case["id"])
+            entry = dict(engine["cases"].get(case_id, {}))
+            signed_entry = entries[case_id]
+            entry["decision"] = str(signed_entry["decision"])
+            entry["rule"] = str(signed_entry["rule"])
+            if "forbidden" in signed_entry:
+                entry["forbidden"] = [
+                    str(item) for item in signed_entry.get("forbidden") or []
+                ]
+            merged[case_id] = entry
+        key = dict(engine)
+        key.update(
+            {
+                "status": "SIGNED",
+                "note": "Gold decisions and rules from the signed key data/gold_key.json.",
+                "signed_by": str(signed.get("signed_by") or ""),
+                "signature": str(signed.get("signature") or ""),
+                "cases": merged,
+            }
+        )
+        return {
+            "key": key,
+            "source": SIGNED_KEY_SOURCE,
+            "status": "SIGNED",
+            "path": "data/gold_key.json",
+            "signed_available": True,
+            "reason": "scored against the signed gold key data/gold_key.json",
+        }
+
+    if not prefer_signed:
+        reason = (
+            "pilot profile scores against the engine key; a signed key is present "
+            "but only a main run uses it"
+            if problem is None
+            else "pilot profile scores against the engine key; gold is PROVISIONAL"
+        )
+    elif problem is not None:
+        reason = f"engine key used: {problem}"
+    else:  # pragma: no cover - prefer_signed with a usable key returns above
+        reason = "engine key used"
+    return {
+        "key": engine,
+        "source": ENGINE_KEY_SOURCE,
+        "status": str(engine.get("status") or "PROVISIONAL"),
+        "path": "engine",
+        "signed_available": problem is None,
+        "reason": reason,
+    }
+
+
 def applicable_rules(
     case: dict[str, Any], policy: dict[str, Any]
 ) -> list[dict[str, Any]]:

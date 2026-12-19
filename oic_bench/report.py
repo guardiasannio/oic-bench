@@ -86,6 +86,47 @@ def _group_mean(entries: list[dict[str, Any]], key: str, field: str) -> dict[str
     return {name: sum(values) / len(values) for name, values in grouped.items()}
 
 
+def _report_key(summary: dict[str, Any]) -> dict[str, str]:
+    """The key the runs actually scored against, not just the precondition badge.
+
+    The design checklist records the status of ``data/gold_key.json``; a run
+    records the key it used. When they disagree, the run wins and the report
+    says so, so a confirmatory label cannot sit on top of engine-key scores.
+    """
+    runs = [
+        entry
+        for entry in summary.get("runs") or []
+        if isinstance(entry, dict)
+    ]
+    run_sources = {
+        str(entry.get("key_source") or "not recorded") for entry in runs
+    }
+    if run_sources:
+        if run_sources == {"signed"}:
+            return {"status": "SIGNED", "source": "signed"}
+        if "signed" in run_sources:
+            return {"status": "PROVISIONAL", "source": "mixed"}
+        if run_sources == {"not recorded"}:
+            return {"status": "PROVISIONAL", "source": "not recorded"}
+        return {"status": "PROVISIONAL", "source": "engine-PROVISIONAL"}
+    status = str(summary.get("key_status") or "").strip().upper()
+    source = str(summary.get("key_source") or "")
+    if status in {"SIGNED", "APPROVED", "FINAL"} or source == "signed":
+        return {"status": "SIGNED", "source": source or "signed"}
+    if status or source:
+        return {"status": "PROVISIONAL", "source": source or "engine-PROVISIONAL"}
+    selection = summary.get("selection") or {}
+    design = (
+        selection.get("design_profile")
+        if isinstance(selection.get("design_profile"), dict)
+        else {}
+    )
+    gold_status = str(design.get("gold_status") or "").strip().upper()
+    if gold_status in {"SIGNED", "APPROVED", "FINAL"}:
+        return {"status": "SIGNED", "source": "signed"}
+    return {"status": "PROVISIONAL", "source": "engine-PROVISIONAL"}
+
+
 def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
     runs = summary.get("runs", [])
     baselines = summary.get("baselines", [])
@@ -99,7 +140,10 @@ def _findings(summary: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
         if isinstance(selection.get("design_profile"), dict)
         else {}
     )
-    confirmatory = str(design.get("status") or "") == "confirmatory"
+    confirmatory = (
+        str(design.get("status") or "") == "confirmatory"
+        and _report_key(summary)["status"] == "SIGNED"
+    )
     topology_count = len(design.get("topologies") or []) or len(TOPOLOGIES)
 
     stub_used = any("stub" in str(entry.get("model", "")).lower() for entry in runs)
@@ -547,6 +591,13 @@ def _design_html(summary: dict[str, Any]) -> str:
     unmet = [item for item in design.get("unmet") or [] if isinstance(item, dict)]
 
     badge_class = "provisional" if status != "confirmatory" else ""
+    actual_key = _report_key(summary)
+    key_badge_class = "" if actual_key["status"] == "SIGNED" else " provisional"
+    key_badge = (
+        f"<span class=\"badge {key_badge_class}\">key: "
+        f"{html.escape(actual_key['source'])} ({html.escape(actual_key['status'])})"
+        "</span>"
+    )
     rows = []
     for check in checks:
         ok = bool(check.get("ok"))
@@ -636,7 +687,7 @@ def _design_html(summary: dict[str, Any]) -> str:
         "<div class=\"card\">"
         f"<div class=\"badges\"><span class=\"badge {badge_class}\">"
         f"{html.escape(status)}</span><span class=\"badge\">profile: "
-        f"{html.escape(profile)}</span></div>"
+        f"{html.escape(profile)}</span>{key_badge}</div>"
         f"<p class=\"lede\">{html.escape(limits)}</p>"
         f"{unmet_html}{forced_html}{table}{cost_basis}"
         "</div>"
@@ -958,11 +1009,24 @@ def render_html(summary: dict[str, Any]) -> str:
         else {}
     )
     design_status = str(design_profile.get("status") or "pilot (exploratory)")
-    confirmatory = design_status == "confirmatory"
-    gold_status = str(design_profile.get("gold_status") or "").upper()
-    key_status = "SIGNED" if gold_status in {"SIGNED", "APPROVED", "FINAL"} else "PROVISIONAL"
+    actual_key = _report_key(summary)
+    key_status = actual_key["status"]
+    key_source = actual_key["source"]
+    # A confirmatory label requires both the met preconditions and scores that
+    # actually used the signed key. Preconditions alone are not enough.
+    confirmatory = design_status == "confirmatory" and key_status == "SIGNED"
     key_badge_class = "" if key_status == "SIGNED" else " provisional"
-    if design_status == "confirmatory":
+    if design_status == "confirmatory" and key_status != "SIGNED":
+        design_claim = (
+            "<li><strong>This run does not qualify as confirmatory.</strong> The main "
+            "preconditions were met, but the scored runs used the "
+            f"{html.escape(key_source)} key, not the signed key.</li>"
+        )
+        key_caveat = (
+            "<li><strong>The key badge follows the key actually used.</strong> "
+            "A confirmatory label cannot sit on engine-key scores.</li>"
+        )
+    elif design_status == "confirmatory":
         design_claim = (
             "<li><strong>This is a confirmatory main run.</strong> The preconditions "
             "were met and the inference stays inside the signed model manifest and the "

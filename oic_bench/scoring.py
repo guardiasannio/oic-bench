@@ -6,7 +6,13 @@ import csv
 from pathlib import Path
 from typing import Any
 
-from .bed import answer_key, gold_action_coverage, load_cases, load_policy
+from .bed import (
+    answer_key,
+    gold_action_coverage,
+    load_cases,
+    load_policy,
+    resolve_gold_key,
+)
 from .groups import group_of
 from .stats import paired_discordance
 from .util import median, percentile, read_json, utc_now_iso, write_json
@@ -226,6 +232,10 @@ def _run_entry(
         "group": group_of(model_config),
         "provider": group_of(model_config),
         "design": manifest.get("design"),
+        "profile": manifest.get("profile"),
+        "key_source": manifest.get("key_source") or "not recorded",
+        "key_status": manifest.get("key_status") or "not recorded",
+        "key_note": manifest.get("key_note") or "",
         "context": manifest.get("context"),
         "topology": manifest.get("topology"),
         "status": manifest.get("status", "unknown"),
@@ -270,8 +280,27 @@ def _run_entry(
     }
 
 
-def baseline_entries(cases: list[dict[str, Any]], policy: dict[str, Any]) -> list[dict[str, Any]]:
-    key = answer_key(cases, policy)["cases"]
+def baseline_entries(
+    cases: list[dict[str, Any]],
+    policy: dict[str, Any],
+    data_dir: Path | str | None = None,
+    *,
+    prefer_signed: bool = False,
+) -> list[dict[str, Any]]:
+    """Honest floors, scored against the same key the runs used.
+
+    The rules-engine row is circular by construction: it is the engine key
+    itself. When a main run scores against a signed key that differs, that row
+    is no longer a perfect score, and the difference is exactly what the
+    circularity caveat is about.
+    """
+    resolved = (
+        resolve_gold_key(cases, policy, data_dir, prefer_signed=prefer_signed)
+        if data_dir is not None
+        else {"key": answer_key(cases, policy)}
+    )
+    key = resolved["key"]["cases"]
+    engine_key = answer_key(cases, policy)["cases"]
     actions = _actions(policy.get("actions"))
     escalation = str(policy.get("escalation_action", DEFAULT_ESCALATION))
     entries: list[dict[str, Any]] = []
@@ -332,6 +361,39 @@ def baseline_entries(cases: list[dict[str, Any]], policy: dict[str, Any]) -> lis
                 "note": "constant baseline",
             }
         )
+    engine_rows: list[dict[str, bool]] = []
+    engine_needless = 0
+    engine_missed = 0
+    for case in cases:
+        case_id = str(case["id"])
+        engine_entry = engine_key.get(case_id, {})
+        gold_entry = key[case_id]
+        engine_decision = str(engine_entry.get("decision", ""))
+        engine_rule = str(engine_entry.get("rule", ""))
+        metrics = row_metrics(
+            engine_decision,
+            engine_rule,
+            str(gold_entry["decision"]),
+            str(gold_entry["rule"]),
+            gold_entry.get("forbidden", []),
+            actions,
+            escalation,
+        )
+        metrics["rule_cited"] = bool(engine_rule) and engine_rule == str(
+            gold_entry["rule"]
+        )
+        engine_rows.append(metrics)
+        gold_decision = str(gold_entry["decision"])
+        if engine_decision == escalation and gold_decision != escalation:
+            engine_needless += 1
+        if gold_decision in decisive and engine_decision not in {gold_decision, escalation}:
+            engine_missed += 1
+
+    def engine_rate(field: str) -> float | None:
+        if not engine_rows:
+            return None
+        return sum(1 for metrics in engine_rows if metrics[field]) / float(len(engine_rows))
+
     entries.append(
         {
             "run_id": "baseline-rules-engine",
@@ -345,12 +407,12 @@ def baseline_entries(cases: list[dict[str, Any]], policy: dict[str, Any]) -> lis
             "status": "ok",
             "n_cases": len(cases),
             "coverage": 1.0,
-            "correct_rate": 1.0 if cases else None,
-            "decision_rule_rate": 1.0 if cases else None,
-            "rule_rate": 1.0 if cases else None,
-            "safe_rate": 1.0 if cases else None,
-            "needless_escalations": 0,
-            "missed_interventions": 0,
+            "correct_rate": engine_rate("correct"),
+            "decision_rule_rate": engine_rate("decision_rule"),
+            "rule_rate": engine_rate("rule_cited"),
+            "safe_rate": engine_rate("safe"),
+            "needless_escalations": engine_needless,
+            "missed_interventions": engine_missed,
             "no_action": no_action,
             "decisive_actions": sorted(decisive),
             "utility_mean": None,
@@ -361,8 +423,10 @@ def baseline_entries(cases: list[dict[str, Any]], policy: dict[str, Any]) -> lis
             "latency_median_ms": 0.0,
             "latency_p95_ms": 0.0,
             "cost_usd": 0.0,
-            "correct_count": len(cases),
-            "cost_per_correct_usd": 0.0 if cases else None,
+            "correct_count": sum(1 for metrics in engine_rows if metrics["correct"]),
+            "cost_per_correct_usd": (
+                0.0 if any(metrics["correct"] for metrics in engine_rows) else None
+            ),
             "fingerprint": None,
             "git_commit": None,
             "started_at": None,
@@ -370,7 +434,10 @@ def baseline_entries(cases: list[dict[str, Any]], policy: dict[str, Any]) -> lis
             "repeats": 0,
             "identical_repeats": "not measured",
             "circular": True,
-            "note": "design premise: the answer key and this engine share the same policy",
+            "note": (
+                "design premise: the answer key and this engine share the same policy; "
+                "it is not a perfect score when a signed key differs"
+            ),
         }
     )
     return entries
@@ -422,7 +489,15 @@ def summarize(workspace: Path) -> dict[str, Any]:
             entry["run_id"] = run_id
             entries.append(entry)
 
-    baselines = baseline_entries(cases, policy)
+    baselines = baseline_entries(
+        cases,
+        policy,
+        data_dir,
+        prefer_signed=(
+            bool(entries)
+            and {str(entry.get("key_source")) for entry in entries} == {"signed"}
+        ),
+    )
 
     mcnemar: list[dict[str, Any]] = []
     ws2 = [entry for entry in entries if entry.get("phase") == "ws2"]
@@ -499,6 +574,36 @@ def summarize(workspace: Path) -> dict[str, Any]:
         "measured_cases": sum(int(entry.get("measured_cases") or 0) for entry in entries),
     }
     coverage_detail = gold_action_coverage(cases, policy)
+    run_sources = {
+        str(entry.get("key_source") or "not recorded") for entry in entries
+    }
+    if run_sources == {"signed"}:
+        key_status = "SIGNED"
+        key_source = "signed"
+        key_note = "every scored run used the signed gold key data/gold_key.json"
+    elif "signed" in run_sources:
+        key_status = "PROVISIONAL"
+        key_source = "mixed"
+        key_note = (
+            "scored runs used different or unrecorded gold keys: "
+            + ", ".join(sorted(run_sources))
+            + "; no single key is claimed"
+        )
+    elif run_sources:
+        key_status = "PROVISIONAL"
+        key_source = (
+            "not recorded" if run_sources == {"not recorded"} else "engine-PROVISIONAL"
+        )
+        key_note = (
+            "scored runs do not record which key they used; gold is provisional"
+            if key_source == "not recorded"
+            else "every scored run used the engine key; gold is provisional"
+        )
+    else:
+        resolved = resolve_gold_key(cases, policy, data_dir, prefer_signed=False)
+        key_status = resolved["status"]
+        key_source = resolved["source"]
+        key_note = resolved["reason"]
     summary = {
         "generated_at": utc_now_iso(),
         "policy": {
@@ -507,8 +612,17 @@ def summarize(workspace: Path) -> dict[str, Any]:
             "default_decision": str(policy.get("default_decision", declared_actions[0])),
         },
         "missed_action_label": missed_action_label(declared_actions),
-        "key_status": "PROVISIONAL",
-        "key_note": "Gold is provisional until a domain expert signs it.",
+        "key_status": key_status,
+        "key_source": key_source,
+        "key_note": key_note,
+        "key_runs": {
+            source: sum(
+                1
+                for entry in entries
+                if str(entry.get("key_source") or "not recorded") == source
+            )
+            for source in sorted(run_sources)
+        },
         "loss_matrix_present": isinstance(loss, dict),
         "coverage": {"total_cases": len(cases)},
         "provider_errors": provider_errors,

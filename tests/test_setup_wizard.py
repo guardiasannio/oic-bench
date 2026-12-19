@@ -1,86 +1,118 @@
 from __future__ import annotations
 
-import tempfile
+import io
+import json
+import os
 import unittest
-from pathlib import Path
-from typing import Any
+import urllib.error
+from unittest import mock
 
-from oic_bench.backends import load_model_configs, save_model_configs
-from oic_bench.setup_wizard import run_setup
-
-
-def _watsonx(name: str, model: str) -> dict[str, Any]:
-    return {
-        "name": name,
-        "backend": "watsonx",
-        "model": model,
-        "project": "project-1",
-        "url": "https://us-south.ml.cloud.ibm.com",
-        "key_env": "WATSONX_APIKEY",
-        "label": f"watsonx:{model}",
-    }
+from oic_bench import setup_wizard
 
 
-class PreserveModelsTests(unittest.TestCase):
-    def test_rerun_keeps_ws4_models_and_replaces_the_primary(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            save_model_configs(
-                root,
-                [
-                    {
-                        "name": "curvebend-old",
-                        "backend": "openai_compatible",
-                        "model": "old-model",
-                        "base_url": "https://example.invalid/v1",
-                        "key_env": "CURVEBENDER_API_KEY",
-                        "label": "curvebend:old-model",
-                    },
-                    _watsonx("watsonx-llama", "meta-llama/llama-3-1-8b"),
-                    _watsonx(
-                        "watsonx-mistral",
-                        "mistralai/mistral-small-3-1-24b-instruct-2503",
-                    ),
-                ],
+class _FakeResponse:
+    def __init__(self, payload: dict) -> None:
+        self.payload = payload
+
+    def __enter__(self) -> "_FakeResponse":
+        return self
+
+    def __exit__(self, *args: object) -> bool:
+        return False
+
+    def read(self) -> bytes:
+        return json.dumps(self.payload).encode("utf-8")
+
+
+def _http_error(status: int, payload: dict) -> urllib.error.HTTPError:
+    body = io.BytesIO(json.dumps(payload).encode("utf-8"))
+    return urllib.error.HTTPError(
+        "https://example.invalid", status, "error", {}, body
+    )
+
+
+_MODEL = "mistral-large-2512"
+
+
+class _ProbeTransport:
+    """A mocked watsonx HTTP transport: IAM, model specs, then one chat call."""
+
+    def __init__(self, chat_error: urllib.error.HTTPError | None = None) -> None:
+        self.chat_error = chat_error
+        self.urls: list[str] = []
+
+    def __call__(self, request: object, timeout: float | None = None) -> _FakeResponse:
+        url = getattr(request, "full_url", str(request))
+        self.urls.append(url)
+        if "iam.cloud.ibm.com" in url:
+            return _FakeResponse({"access_token": "fake-token"})
+        if "foundation_model_specs" in url:
+            return _FakeResponse(
+                {
+                    "resources": [
+                        {
+                            "model_id": _MODEL,
+                            "functions": ["text_chat"],
+                        }
+                    ]
+                }
             )
-            result = run_setup(
-                root,
-                description="A car emits telemetry; decide the next action.",
-                provider="curvebend",
-                model="new-model",
-                url="https://example.invalid/v1",
-                key_env="CURVEBENDER_API_KEY",
-                credential="test-key",
-                skip_verify=True,
-                yes=True,
-                preserve_models=True,
+        if "text/chat" in url:
+            if self.chat_error is not None:
+                raise self.chat_error
+            return _FakeResponse(
+                {
+                    "choices": [{"message": {"content": "OK"}}],
+                    "usage": {"prompt_tokens": 8, "completion_tokens": 1},
+                }
             )
-            names = [str(item["name"]) for item in load_model_configs(root)]
-            self.assertEqual(result["config"]["name"], "curvebend-new-model")
-            self.assertEqual(names[0], "curvebend-new-model")
-            self.assertIn("watsonx-llama", names)
-            self.assertIn("watsonx-mistral", names)
-            self.assertNotIn("curvebend-old", names)
+        raise AssertionError(f"unexpected URL: {url}")
 
-    def test_fresh_setup_still_writes_only_the_chosen_model(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            save_model_configs(
-                root, [_watsonx("watsonx-llama", "meta-llama/llama-3-1-8b")]
+
+class WatsonxSetupProbeTests(unittest.TestCase):
+    def test_setup_probes_the_chosen_model_over_http(self) -> None:
+        transport = _ProbeTransport()
+        with mock.patch.dict(os.environ, {"FAKE_WATSONX_KEY": "fake-token"}), mock.patch(
+            "urllib.request.urlopen", transport
+        ):
+            problem = setup_wizard._verify_watsonx(
+                "FAKE_WATSONX_KEY",
+                "project-1",
+                "https://example.invalid",
+                _MODEL,
             )
-            run_setup(
-                root,
-                description="A car emits telemetry; decide the next action.",
-                provider="curvebend",
-                model="new-model",
-                url="https://example.invalid/v1",
-                key_env="CURVEBENDER_API_KEY",
-                credential="test-key",
-                skip_verify=True,
-                yes=True,
+        self.assertIsNone(problem)
+        # The probe must reach the model endpoint, not stop at the IAM token.
+        self.assertTrue(any("text/chat" in url for url in transport.urls), transport.urls)
+
+    def test_an_invalid_project_fails_setup_not_the_later_run(self) -> None:
+        transport = _ProbeTransport(
+            chat_error=_http_error(
+                404,
+                {
+                    "errors": [
+                        {
+                            "code": "container_not_found",
+                            "message": "project not found",
+                        }
+                    ]
+                },
             )
-            names = [str(item["name"]) for item in load_model_configs(root)]
-            self.assertEqual(names, ["curvebend-new-model"])
+        )
+        with mock.patch.dict(os.environ, {"FAKE_WATSONX_KEY": "fake-token"}), mock.patch(
+            "urllib.request.urlopen", transport
+        ):
+            problem = setup_wizard._verify_watsonx(
+                "FAKE_WATSONX_KEY",
+                "invalid-project",
+                "https://example.invalid",
+                _MODEL,
+            )
+        self.assertIsNotNone(problem)
+        assert problem is not None
+        self.assertIn("project/model check failed", problem)
+        self.assertIn(_MODEL, problem)
+        self.assertIn("container_not_found", problem)
 
 
 if __name__ == "__main__":

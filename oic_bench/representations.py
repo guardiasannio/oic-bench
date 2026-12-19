@@ -12,8 +12,16 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from .asof import age_hours
+from datetime import datetime, timezone
+
+from .asof import age_hours, parse_timestamp
 from .bed import applicable_rules, build_features, latest_record
+
+def _acquired_key(record: dict[str, Any]) -> datetime:
+    return parse_timestamp(record.get("acquired_at")) or datetime.min.replace(
+        tzinfo=timezone.utc
+    )
+
 
 TOKEN_BUDGET = 2300
 CHARS_PER_TOKEN = 4
@@ -104,7 +112,7 @@ def _raw_chunks(case: dict[str, Any], records: list[dict[str, Any]]) -> list[dic
     for index, record in enumerate(records):
         text = _flat_payload(record) + " " + str(record.get("kind", ""))
         overlap = len(question_words & _keywords(text))
-        acquired = str(record.get("acquired_at", ""))
+        acquired = _acquired_key(record)
         ranked.append((overlap, acquired, index, record, text))
     ranked.sort(key=lambda item: (-item[0], item[1], item[2]), reverse=False)
     top = ranked[:8]
@@ -133,7 +141,7 @@ def build_curated(
     include_rules: bool = False,
 ) -> View:
     features = build_features(case, policy)
-    ordered = sorted(records, key=lambda record: str(record.get("acquired_at", "")), reverse=True)
+    ordered = sorted(records, key=_acquired_key, reverse=True)
     freshness = policy.get("freshness_hours", {})
     lines = [_question_line(case), "", "Curated source records:"]
     for record in ordered:
@@ -171,7 +179,7 @@ def build_wiki(
     case: dict[str, Any], policy: dict[str, Any], records: list[dict[str, Any]]
 ) -> View:
     features = build_features(case, policy)
-    ordered = sorted(records, key=lambda record: str(record.get("acquired_at", "")), reverse=True)
+    ordered = sorted(records, key=_acquired_key, reverse=True)
     lines = [
         f"# {case.get('title', case.get('id'))}",
         _question_line(case),
@@ -234,7 +242,7 @@ def build_graph(
     case_id = str(case.get("id"))
     lines = [_triple(f"case:{case_id}", "question", str(case.get("question", "")))]
     lines.append(_triple(f"case:{case_id}", "decision_at", str(case.get("decision_at"))))
-    ordered = sorted(records, key=lambda record: str(record.get("acquired_at", "")))
+    ordered = sorted(records, key=_acquired_key)
     freshness = policy.get("freshness_hours", {})
     for record in ordered:
         source = str(record.get("id"))

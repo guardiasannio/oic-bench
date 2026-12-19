@@ -4,12 +4,8 @@
     python3 run.py
 
 It asks for (1) the use case, (2) the provider and API key, (3) the model.
-Then it builds the frozen bed, runs WS1-WS4, writes workspace/reports/report.html
-and prints three results: best context, cost, report path.
-
-On a later run the saved use case, key and models are offered as defaults,
-the bed already in workspace/data/ is reused, and the WS4 models stay
-configured.
+Then it builds the frozen bed, runs WS1-WS4, writes reports/report.html and
+prints three results: best context, cost, report path.
 
 Nothing else needs to be installed. Python 3.10+ and one model endpoint
 are enough.
@@ -44,9 +40,12 @@ from oic_bench.backends import (
     WatsonxBackend,
     load_model_configs,
     save_model_configs,
+    watsonx_text_model_ids,
 )
 from oic_bench.bed import answer_key, load_cases, load_policy
+from oic_bench.design import DesignRefused, describe, prompt_design, resolve_design
 from oic_bench.generate_bed import generate_bed
+from oic_bench.groups import GROUPS, prompt_groups
 from oic_bench.runner import run_all
 from oic_bench.setup_wizard import (
     CURVEBEND_DEFAULT_MODEL,
@@ -54,7 +53,6 @@ from oic_bench.setup_wizard import (
     run_setup,
     save_credential,
 )
-from oic_bench.util import load_dotenv
 from oic_bench.workspace import init_workspace
 
 PROVIDERS = {
@@ -75,7 +73,7 @@ PROVIDERS = {
 DEFAULT_MODELS = {
     "curvebend": CURVEBEND_DEFAULT_MODEL,
     "openai-compatible": "",
-    "watsonx": "",
+    "watsonx": "meta-llama/llama-3-3-70b-instruct",
     "ollama": "granite4.1:8b",
 }
 
@@ -85,7 +83,6 @@ No model key yet?
   2. IBM watsonx.ai: you need an IBM Cloud API key and a watsonx.ai project id.
      - API key: IBM Cloud -> Manage -> Access (IAM) -> API keys.
      - Project: watsonx.ai -> Projects -> open or create a project; copy its project id.
-     Choose 2, then select one or more models from your project. No local model is needed.
   3. OpenAI-compatible: any endpoint that speaks /chat/completions; give its base URL and key.
   4. Local Ollama: install from https://ollama.com, then `ollama pull granite4.1:8b`.
   5. No model at all: see the flow on the bundled demo with the deterministic stub:
@@ -98,63 +95,6 @@ watsonx.ai needs two things:
   - a watsonx.ai project id: watsonx.ai -> Projects -> your project -> Manage -> copy the project id.
 If you have neither, answer N; the run continues on the primary model.
 """
-
-SAFE_ENV_KEYS = (
-    "CURVEBENDER_API_KEY",
-    "OPENAI_API_KEY",
-    "WATSONX_APIKEY",
-    "WATSONX_PROJECT",
-    "WATSONX_PROJECT_ID",
-    "WATSONX_URL",
-)
-
-
-def _load_workspace_env(root: Path, extra: list[str | None] | None = None) -> None:
-    """Load saved credentials from .env without printing them.
-
-    The shell wins: a variable already set is not replaced. The file is
-    gitignored and was written by this script on an earlier run.
-    """
-    values = load_dotenv(root / ".env")
-    names = set(SAFE_ENV_KEYS)
-    names.update(name for name in (extra or []) if name)
-    for name in sorted(names):
-        value = values.get(name)
-        if value and not os.environ.get(name):
-            os.environ[name] = value
-
-
-def _read_use_case(root: Path) -> str:
-    """The description saved in USE_CASE.md, as one paragraph."""
-    path = root / "USE_CASE.md"
-    if not path.is_file():
-        return ""
-    paragraph: list[str] = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        stripped = line.strip()
-        if not stripped:
-            if paragraph:
-                break
-            continue
-        if stripped.startswith("#"):
-            continue
-        paragraph.append(stripped)
-    return " ".join(paragraph).strip()
-
-
-def _provider_from_config(config: dict[str, object] | None) -> str:
-    """The provider menu name that matches a saved primary model."""
-    if not config:
-        return ""
-    backend = str(config.get("backend", ""))
-    if backend == "watsonx":
-        return "watsonx"
-    if backend == "ollama":
-        return "ollama"
-    if backend == "openai_compatible":
-        label = str(config.get("label", "")).lower()
-        return "curvebend" if label.startswith("curvebend:") else "openai-compatible"
-    return ""
 
 
 def _discover_models(url: str, key_env: str) -> list[str]:
@@ -198,34 +138,13 @@ def _resolve_watsonx_models(selection: str, available: list[str]) -> list[str]:
     return chosen
 
 
-WATSONX_NON_DECISION = (
-    "embedding",
-    "embed",
-    "rerank",
-    "rtrvr",
-    "slate",
-    "e5",
-    "ttm",
-    "-base",
-    "gptq",
-    "minilm",
-    "sentence-transformers",
-    "bge",
-    "gte",
-)
-
-
-def _is_watsonx_decision_model(model_id: str) -> bool:
-    lowered = model_id.lower()
-    return not any(word in lowered for word in WATSONX_NON_DECISION)
-
-
 def _list_watsonx_models(url: str, key_env: str, project: str) -> list[str]:
     """List the text models of the member's project, from the member's key.
 
     Nothing is assumed about the project: the list comes from
-    /ml/v1/foundation_model_specs. Base, embedding, rerank and TTM models are
-    filtered out because they are not decision models for this harness.
+    /ml/v1/foundation_model_specs. A model is listed only when its ``functions``
+    include text_chat or text_generation; the name alone is not evidence that a
+    text endpoint exists (base-only models have a chat-like name too).
     """
     try:
         token = WatsonxBackend(
@@ -244,14 +163,7 @@ def _list_watsonx_models(url: str, key_env: str, project: str) -> list[str]:
             data = json.loads(response.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError):
         return []
-    ids = sorted(
-        {
-            str(item.get("model_id"))
-            for item in data.get("resources", [])
-            if item.get("model_id")
-        }
-    )
-    return [model_id for model_id in ids if _is_watsonx_decision_model(model_id)]
+    return watsonx_text_model_ids(data)
 
 
 def _watsonx_entries(
@@ -261,6 +173,7 @@ def _watsonx_entries(
         {
             "name": f"watsonx-{model}",
             "backend": "watsonx",
+            "group": "watsonx",
             "model": model,
             "project": project,
             "url": url,
@@ -270,16 +183,6 @@ def _watsonx_entries(
         for model in models
         if model
     ]
-
-
-def _watsonx_primary_and_sweep(
-    selection: str, available: list[str]
-) -> tuple[str, list[str]]:
-    """The first selected watsonx model is the primary; the rest are the WS4 sweep."""
-    picked = _resolve_watsonx_models(selection, available)
-    if not picked:
-        return "", []
-    return picked[0], picked[1:]
 
 
 def _pick_default(ids: list[str]) -> str:
@@ -300,16 +203,22 @@ def _provider(value: str) -> str | None:
     return PROVIDERS.get(value.strip().lower())
 
 
+def _headline_counts(entries: list[dict]) -> tuple[int, int]:
+    """Correct answers over measured cases, never rate x executed rows."""
+    correct = sum(int(entry.get("correct_count") or 0) for entry in entries)
+    measured = 0
+    for entry in entries:
+        value = entry.get("measured_cases")
+        measured += int(value if value is not None else entry.get("n_cases") or 0)
+    return correct, measured
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="run.py",
         description="Ask three things, then build and run the OIC context study.",
     )
-    parser.add_argument(
-        "--workspace",
-        default="workspace",
-        help="where to put data/, results/ and reports/ (default: ./workspace)",
-    )
+    parser.add_argument("--workspace", default="workspace", help="where to put data/, results/ and reports/ (default: ./workspace)")
     parser.add_argument("--description", help="use case in one paragraph")
     parser.add_argument("--provider", help="curvebender | watsonx | ollama")
     parser.add_argument("--model", help="model id")
@@ -320,6 +229,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-verify", action="store_true", help="save the model without a probe")
     parser.add_argument("--cap-usd", type=float, default=2.0, help="hard cost cap per process")
     parser.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        help="per-request provider timeout in seconds (overrides models.json)",
+    )
+    parser.add_argument("--cases", type=int, default=6, help="number of cases in a generated bed (default 6)")
+    parser.add_argument(
         "--watsonx-test-model",
         action="append",
         dest="watsonx_test_model",
@@ -328,82 +244,76 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--watsonx-project")
     parser.add_argument("--watsonx-key-env")
     parser.add_argument("--watsonx-url")
+    parser.add_argument(
+        "--group",
+        action="append",
+        dest="groups",
+        choices=list(GROUPS),
+        help="enable a test-model group (repeatable): local, curvebend, watsonx",
+    )
+    parser.add_argument(
+        "--no-group",
+        action="append",
+        dest="disabled_groups",
+        choices=list(GROUPS),
+        help="disable a test-model group (repeatable); a disabled group needs no key",
+    )
+    parser.add_argument(
+        "--fraction",
+        type=float,
+        default=1.0,
+        help="with --full, run this deterministic fraction of the matrix (default 1.0)",
+    )
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="run every context x topology x selected model instead of ws2 -> ws4",
+    )
+    parser.add_argument(
+        "--design",
+        choices=["pilot", "main"],
+        help="design profile: pilot/exploratory (default) or main/confirmatory",
+    )
+    parser.add_argument(
+        "--force-main",
+        action="store_true",
+        help="run main with unmet preconditions and label it exactly so",
+    )
     args = parser.parse_args(argv)
 
     root = Path(args.workspace).expanduser().resolve()
     interactive = sys.stdin.isatty() and not args.yes
-    existing_models = load_model_configs(root) if (root / "models.json").is_file() else []
-    existing_primary = next(
-        (item for item in existing_models if str(item.get("backend")) != "stub"),
-        None,
-    )
-    saved_key_envs = [
-        str(item.get("key_env") or "") for item in existing_models if item.get("key_env")
-    ]
-    _load_workspace_env(
-        root, [args.key_env, args.watsonx_key_env, *saved_key_envs]
-    )
-    preserve_models = bool(existing_primary)
-    saved_description = _read_use_case(root)
-    bed_exists = (root / "data" / "policy.json").is_file() and any(
-        (root / "data" / "cases").glob("*.json")
-    )
+    design = args.design
+    if design is None:
+        design = prompt_design() if interactive else "pilot"
 
     # 1/3 — the use case
     description = args.description
     if not description:
-        if saved_description:
-            if interactive:
-                description = _ask(
-                    "1/3  Use case in one paragraph (Enter keeps the saved one)",
-                    saved_description,
-                )
-            else:
-                description = saved_description
-        elif not interactive:
+        if not interactive:
             print("missing --description", file=sys.stderr)
             return 2
-        else:
-            description = _ask("1/3  Use case in one paragraph (decision, domain, evidence)")
-    if not description.strip():
-        print("the use case cannot be empty", file=sys.stderr)
-        return 2
-    if (
-        bed_exists
-        and saved_description
-        and description.strip() != saved_description.strip()
-    ):
-        print(
-            "This workspace already has a bed; it is reused. Use a new --workspace "
-            "to generate a bed from a different use case.",
-            file=sys.stderr,
-        )
+        description = _ask("1/3  Use case in one paragraph (decision, domain, evidence)")
+        if not description.strip():
+            print("the use case cannot be empty", file=sys.stderr)
+            return 2
 
     init_workspace(root, demo=False)
 
     # 2/3 — provider and credential
-    existing_provider = _provider_from_config(existing_primary) if existing_primary else ""
     provider_raw = args.provider
-    if not provider_raw and existing_provider and not interactive:
-        provider_raw = existing_provider
     if not provider_raw:
         if not interactive:
             print("missing --provider", file=sys.stderr)
             return 2
-        default_choice = {
-            "curvebend": "1",
-            "watsonx": "2",
-            "openai-compatible": "3",
-            "ollama": "4",
-        }.get(existing_provider, "1")
         while True:
             print("2/3  Provider")
             print("     1. IBM CurveBend (key only)")
-            print("     2. IBM watsonx.ai — only watsonx models (no local model)")
+            print("     2. IBM watsonx.ai")
             print("     3. Another OpenAI-compatible endpoint")
             print("     4. Local Ollama")
             print("     5. I do not have a key yet; show the options")
-            provider_raw = _ask("     choice", default_choice)
+            provider_raw = _ask("     choice", "1")
             if provider_raw.strip() == "5":
                 print(NO_KEY_GUIDE)
                 continue
@@ -415,27 +325,9 @@ def main(argv: list[str] | None = None) -> int:
             print(NO_KEY_GUIDE)
         return 2
 
-    reuse_existing = bool(existing_primary) and existing_provider == provider
-    url = args.url or (
-        str(existing_primary.get("base_url") or existing_primary.get("url") or "")
-        if reuse_existing and existing_primary
-        else ""
-    ) or None
-    key_env = args.key_env or (
-        str(existing_primary.get("key_env") or "")
-        if reuse_existing and existing_primary
-        else ""
-    ) or None
-    project = args.project or (
-        str(existing_primary.get("project") or "")
-        if reuse_existing and existing_primary
-        else ""
-    ) or None
-    default_model = (
-        str(existing_primary.get("model") or "")
-        if reuse_existing and existing_primary
-        else ""
-    )
+    url = args.url
+    key_env = args.key_env
+    project = args.project
     credential: str | None = None
     preferred_model = ""
 
@@ -472,8 +364,6 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"missing credential: set {key_env}", file=sys.stderr)
                 return 2
             credential = getpass.getpass(f"     {key_env}: ").strip()
-            if credential:
-                os.environ[key_env] = credential
     elif provider == "watsonx":
         project = project or os.environ.get("WATSONX_PROJECT_ID")
         if not project:
@@ -487,38 +377,14 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"missing credential: set {key_env}", file=sys.stderr)
                 return 2
             credential = getpass.getpass(f"     {key_env}: ").strip()
-            if credential:
-                os.environ[key_env] = credential
         url = url or "https://us-south.ml.cloud.ibm.com"
     else:
         url = url or "http://localhost:11434"
 
     # 3/3 — the model
-    preselected_test_models: list[str] = []
     model = args.model
-    if not model and provider == "watsonx" and interactive:
-        available = _list_watsonx_models(url, key_env, project)
-        if available:
-            print("     watsonx text models in your project:")
-            for index, model_id in enumerate(available, 1):
-                print(f"       {index}. {model_id}")
-            suffix = f" [{default_model}]" if default_model else ""
-            chosen = input(
-                f"     3/3  Model number or id, one or more, comma-separated{suffix}: "
-            ).strip()
-            if not chosen and default_model:
-                model = default_model
-            else:
-                model, preselected_test_models = _watsonx_primary_and_sweep(
-                    chosen, available
-                )
-        else:
-            print(
-                "     could not list the project's models; type the id.",
-                file=sys.stderr,
-            )
     if not model:
-        default = default_model or preferred_model or DEFAULT_MODELS[provider]
+        default = preferred_model or DEFAULT_MODELS[provider]
         if not interactive:
             if not default:
                 print("missing --model", file=sys.stderr)
@@ -540,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
             key_env=key_env,
             project=project,
             credential=credential,
-            preserve_models=preserve_models,
+            preserve_models=(root / "models.json").is_file(),
             skip_verify=args.skip_verify,
             yes=True,
         )
@@ -550,45 +416,22 @@ def main(argv: list[str] | None = None) -> int:
 
     primary_name = str((setup.get("config") or {}).get("name", ""))
     test_models = [str(item) for item in (args.watsonx_test_model or [])]
-    for candidate in preselected_test_models:
-        if candidate not in test_models:
-            test_models.append(candidate)
-    existing_ws4 = [
-        item
-        for item in load_model_configs(root)
-        if str(item.get("backend")) == "watsonx"
-        and str(item.get("name")) != primary_name
-    ]
     watsonx_url = (
         args.watsonx_url
         or os.environ.get("WATSONX_URL")
-        or (str(existing_ws4[0].get("url") or "") if existing_ws4 else "")
-        or (url if provider == "watsonx" and url else "")
         or "https://us-south.ml.cloud.ibm.com"
     )
-    watsonx_key_env = (
-        args.watsonx_key_env
-        or (str(existing_ws4[0].get("key_env") or "") if existing_ws4 else "")
-        or (key_env if provider == "watsonx" and key_env else "")
-        or "WATSONX_APIKEY"
-    )
-    watsonx_project = (
-        args.watsonx_project
-        or os.environ.get("WATSONX_PROJECT_ID")
-        or (str(existing_ws4[0].get("project") or "") if existing_ws4 else "")
-        or (project if provider == "watsonx" and project else "")
-    )
-    if interactive and not (provider == "watsonx" and preselected_test_models):
+    watsonx_key_env = args.watsonx_key_env or "WATSONX_APIKEY"
+    watsonx_project = args.watsonx_project or os.environ.get("WATSONX_PROJECT_ID")
+    if interactive and provider != "watsonx":
         answer = input(
-            "\n4/4  Add or replace IBM watsonx.ai models to the WS4 sweep? [y/N] "
+            "\n4/4  Add IBM watsonx.ai models to the WS4 sweep? [y/N] "
         ).strip().lower()
         if answer in {"y", "yes"}:
             if not watsonx_project or not os.environ.get(watsonx_key_env):
                 print(WATSONX_GUIDE)
             if not watsonx_project:
                 watsonx_project = input("     watsonx project id: ").strip()
-            if watsonx_project:
-                save_credential(root, "WATSONX_PROJECT_ID", watsonx_project)
             if not os.environ.get(watsonx_key_env):
                 watsonx_credential = getpass.getpass(f"     {watsonx_key_env}: ").strip()
                 if watsonx_credential:
@@ -614,16 +457,7 @@ def main(argv: list[str] | None = None) -> int:
                     test_models = [item.strip() for item in chosen.split(",") if item.strip()]
             else:
                 print("watsonx models skipped: key or project missing", file=sys.stderr)
-        elif existing_ws4:
-            print(
-                "     watsonx models kept for WS4: "
-                + ", ".join(str(item.get("name")) for item in existing_ws4)
-            )
     if test_models:
-        if not watsonx_project and interactive:
-            watsonx_project = input("     watsonx project id: ").strip()
-            if watsonx_project:
-                save_credential(root, "WATSONX_PROJECT_ID", watsonx_project)
         if not watsonx_project:
             print("watsonx models skipped: project id missing", file=sys.stderr)
             test_models = []
@@ -651,14 +485,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 test_models = []
         if test_models:
-            configs = [
-                item
-                for item in load_model_configs(root)
-                if not (
-                    str(item.get("backend")) == "watsonx"
-                    and str(item.get("name")) != primary_name
-                )
-            ]
+            configs = load_model_configs(root)
             names = {str(item.get("name")) for item in configs}
             for entry in _watsonx_entries(
                 test_models, watsonx_url, watsonx_key_env, watsonx_project
@@ -668,6 +495,12 @@ def main(argv: list[str] | None = None) -> int:
             save_model_configs(root, configs)
             print(f"     watsonx models added for WS4: {', '.join(test_models)}")
 
+    groups = args.groups
+    disabled_groups = args.disabled_groups
+    if interactive and groups is None and disabled_groups is None:
+        print("\nTest-model groups (each can be on or off; disabled needs no key):")
+        groups = prompt_groups()
+
     cases = list((root / "data" / "cases").glob("*.json"))
     if not (root / "data" / "policy.json").is_file() or not cases:
         print("Building the bed from the description ...")
@@ -676,6 +509,7 @@ def main(argv: list[str] | None = None) -> int:
             description,
             model_name=setup["config"]["name"],
             replace=True,
+            case_count=args.cases,
         )
         if not generated.get("ok"):
             print("The model could not produce a valid bed:", file=sys.stderr)
@@ -706,14 +540,22 @@ def main(argv: list[str] | None = None) -> int:
             )
         answer = input("\nRun WS1-WS4 on this bed? [Y/n] ").strip().lower()
         if answer not in {"", "y", "yes"}:
-            print(
-                "Stopped. The bed is in the workspace's data/; edit it and run "
-                "`python3 run.py` again."
-            )
-            print(
-                "Your use case, key and models are saved; press Enter at the prompts to reuse them."
-            )
+            print("Stopped. The bed is in data/; edit it and run `python3 run.py` again.")
             return 0
+
+    try:
+        design_info = resolve_design(
+            root,
+            design,
+            force=args.force_main,
+            repeats=1,
+            cases=cases,
+            model_configs=load_model_configs(root),
+        )
+    except DesignRefused as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    print(describe(design_info))
 
     print("Running WS1-WS4 ...")
     try:
@@ -723,7 +565,17 @@ def main(argv: list[str] | None = None) -> int:
             cap_usd=args.cap_usd,
             model_names=[primary_name] if primary_name else None,
             test_model_names=None,
+            full=args.full,
+            fraction=args.fraction,
+            groups=groups,
+            disabled_groups=disabled_groups,
+            design=design_info["profile"],
+            force_main=args.force_main,
+            timeout=args.timeout,
         )
+    except DesignRefused as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     except Exception as exc:  # noqa: BLE001
         print(f"run failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         print("The failed run is kept under results/.", file=sys.stderr)
@@ -733,18 +585,19 @@ def main(argv: list[str] | None = None) -> int:
     best = result["best_context"]
     runs = summary.get("runs", [])
     best_runs = [entry for entry in runs if entry.get("phase") == "ws2" and entry.get("context") == best]
-    correct = sum(float(entry.get("correct_rate") or 0) * float(entry.get("n_cases") or 0) for entry in best_runs)
-    n_cases = sum(float(entry.get("n_cases") or 0) for entry in best_runs)
+    correct, n_cases = _headline_counts(best_runs)
     cost = sum(float(entry.get("cost_usd") or 0) for entry in runs)
     tokens = sum(
         (float(entry.get("tokens_in_mean") or 0) + float(entry.get("tokens_out_mean") or 0))
-        * float(entry.get("n_cases") or 0)
+        * float(entry.get("measured_cases") or 0)
         for entry in runs
     )
 
     print()
     print("RESULT")
-    print(f"1. Best context: {best} — {correct:.0f}/{n_cases:.0f} correct")
+    print(f"0. Design: {result.get('design', {}).get('status', design_info['status'])}")
+    measured = f"{correct}/{n_cases} correct" if n_cases else "not measured"
+    print(f"1. Best context: {best} — {measured}")
     print(f"2. Cost: ${cost:.4f} — {tokens:.0f} tokens — {len(runs)} runs")
     print(f"3. Story: {result.get('story', result['report'])}")
     print(f"   Metrics report: {result['report']}")

@@ -23,6 +23,7 @@ from .report import (
     _findings,
     _keysens_text,
     _mcnemar_table,
+    _report_key,
     _run_table,
 )
 from .util import utc_now_iso
@@ -140,7 +141,7 @@ a { color: var(--accent); }
   <div class="meta">
     <span class="chip">$case_count cases</span>
     <span class="chip">$model_count models</span>
-    <span class="chip">key PROVISIONAL</span>
+    <span class="chip">key $key_label</span>
     <span class="chip">generated $generated</span>
   </div>
 </header>
@@ -233,7 +234,7 @@ a { color: var(--accent); }
   <h2>What this does not claim</h2>
   <div class="callout">
     <ul class="limits">
-      <li>The key is <strong>PROVISIONAL</strong>; no domain expert has signed it.</li>
+      <li>$key_limit</li>
       <li>The rules baseline is circular by construction: it shares the policy with the key.</li>
       <li>Safe is not correct: the always-escalation baseline maxes safety and still decides wrong.</li>
       <li>Reproducibility is not robustness.</li>
@@ -299,23 +300,25 @@ a { color: var(--accent); }
     rows.sort(function (a, b) { return (b[metric] || 0) - (a[metric] || 0); });
     rows.forEach(function (run) {
       var value = run[metric];
-      var n = run.n_cases || 1;
+      var n = run.measured_cases != null ? run.measured_cases : (run.n_cases || 0);
+      var correct = run.correct_count != null ? run.correct_count : Math.round((value || 0) * n);
       var row = document.createElement("div");
       row.className = "bar-row";
       row.innerHTML = "<div class='bar-label'>" + run.context + "</div><div class='track'><div class='fill' style='width:" +
         (value == null ? 0 : value * 100) + "%'></div></div><div class='value'>" +
-        (value == null ? "not measured" : (value * n).toFixed(0) + "/" + n) + "</div>";
+        (value == null || n === 0 ? "not measured" : correct + "/" + n) + "</div>";
       host.appendChild(row);
     });
     var base = DATA.runs.filter(function (run) { return run.baseline && run.topology === "always_escalate"; })[0];
     if (base) {
       var value = base[metric];
-      var n = base.n_cases || 1;
+      var n = base.measured_cases != null ? base.measured_cases : (base.n_cases || 0);
+      var correct = base.correct_count != null ? base.correct_count : Math.round((value || 0) * n);
       var row = document.createElement("div");
       row.className = "bar-row";
       row.innerHTML = "<div class='bar-label'>always-escalate</div><div class='track'><div class='fill base' style='width:" +
         (value == null ? 0 : value * 100) + "%'></div></div><div class='value'>" +
-        (value == null ? "not measured" : (value * n).toFixed(0) + "/" + n) + "</div>";
+        (value == null || n === 0 ? "not measured" : correct + "/" + n) + "</div>";
       host.appendChild(row);
     }
   }
@@ -409,17 +412,36 @@ def write_story(root: Path, summary: dict[str, Any], description: str | None = N
     title = f"Enterprise Context Advantage — {domain}"
     fingerprint = next((str(entry.get("fingerprint")) for entry in runs if entry.get("fingerprint")), "not measured")
     commit = next((str(entry.get("git_commit")) for entry in runs if entry.get("git_commit")), "not measured")
+    actual_key = _report_key(summary)
+    key_status = "SIGNED" if actual_key["status"] == "SIGNED" else "PROVISIONAL"
+    key_source = str(actual_key.get("source") or "")
+    key_label = "MIXED" if key_source == "mixed" else key_status
+    if key_source == "mixed":
+        key_limit = (
+            "The scored runs used <strong>different keys</strong> (some signed, some "
+            "not); no single key is claimed."
+        )
+    elif key_status == "SIGNED":
+        key_limit = (
+            "The key is <strong>SIGNED</strong> by a named domain expert; a signed key "
+            "is still one expert's judgment, not ground truth."
+        )
+    else:
+        key_limit = "The key is <strong>PROVISIONAL</strong>; no domain expert has signed it."
     text = TEMPLATE.safe_substitute(
         title=html.escape(title),
         lede=html.escape(_description(root, policy, description)),
         case_count=len(cases),
         model_count=len(models) if models else "not measured",
+        key_status=key_status,
+        key_label=key_label,
+        key_limit=key_limit,
         generated=utc_now_iso(),
         findings=finding_html,
         recommendation=html.escape(recommendation),
         description=html.escape(_description(root, policy, description)),
-        actions=", ".join(str(item) for item in policy.get("actions", [])),
-        required=", ".join(str(item) for item in policy.get("required_kinds", [])),
+        actions=html.escape(", ".join(str(item) for item in policy.get("actions", []))),
+        required=html.escape(", ".join(str(item) for item in policy.get("required_kinds", []))),
         case_id=html.escape(str(case.get("id"))),
         a=html.escape(views["A_raw"].text),
         b=html.escape(views["B_curated"].text),

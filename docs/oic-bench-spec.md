@@ -32,7 +32,9 @@ missed escalation).
    case evidence.
 4. **DOUBLE-ENGINE ANSWER KEY.** Gold answers written by a deterministic rules engine,
    blind-validated by a second engine that only saw the policy. Report agreement rate; the key is
-   labelled PROVISIONAL until a domain expert signs it.
+   labelled PROVISIONAL until a domain expert signs it. A main run scores against the signed key's
+   decisions and rules; a pilot keeps the engine key. Every run manifest and the summary record which
+   key was actually used, and a report's key badge follows the runs rather than the checklist.
 5. **REASONING TOPOLOGIES** as pluggable runners: `single_call`, `react` (tools restricted to the
    representation's view, cumulative token budget), `plan_execute`, `supervisor` (3 specialists +
    synthesis), `verifier` (independent contract check, fail-open on unparseable verdicts),
@@ -74,10 +76,30 @@ oic-bench run ws3                 # topologies on best context
 oic-bench run ws4                 # model-size sweep
 oic-bench run ablation            # graph without rule nodes; curated with rules appended
 oic-bench run placebo             # same format, records from another case
+oic-bench run ws3 --timeout 600   # per-request timeout override for this process
 oic-bench score                   # one scorer, all runs, summary.csv + summary.json
 oic-bench report html             # generates the report (see below)
 oic-bench all                     # ws1->ws4 + score + report, with prereg prompts
 ```
+
+## Provider errors and timeouts
+
+A provider outage is not a wrong answer. A timeout, an auth failure or an HTTP 4xx/5xx is a
+missing measurement, and the harness reports it as one:
+
+- **Timeout resolution.** The per-request timeout is, in order: the run-time `--timeout` (on
+  `oic-bench run`, `oic-bench all` and `python3 run.py`), the model entry `timeout` in
+  `models.json`, then the backend default (120 s for OpenAI-compatible and watsonx).
+- **One retry, timeouts only.** A case that raises a timeout (`TimeoutError`, or `URLError` whose
+  reason is a `TimeoutError`) is retried exactly once at an extended timeout (600 s by default).
+  HTTP 401/403/404/429/5xx, missing-credential errors and the cost cap are never retried. A retry
+  is recorded, not silent: `attempt`, `retry_of`, `retry_note` and `timeout_s` in `cases.csv`,
+  and `retries`, `timeout_s`, `retry_timeout_s` plus a note in `manifest.json`.
+- **Failed cases are excluded from accuracy.** `correct_rate`, `decision_rule_rate`, `rule_rate`
+  and `safe_rate` use only measured rows. `coverage` is measured cases / bed cases,
+  `error_rate` is failed cases / executed cases, and `failed_cases` counts them. Runs carry a
+  `cell_state` of `ok`, `partial` or `failed`, and the report labels a cell with failures
+  `partial` or `failed` — never a clean full bed.
 
 ## The HTML report (this is the deliverable people will actually see)
 
@@ -101,6 +123,9 @@ phone-width friendly.
 - Models differ in WHAT they exploit: some lean on precomputed rule text, some on structure with
   ids, some on nothing. The report must show per-model effects (ablation + key-sensitivity), never
   only aggregate winners.
+- A generated bed that repeats an adversarial trap inflates the always-escalate baseline: every trap
+  is a gold escalation. Use one case per trap and make every remaining case ordinary, and show the
+  mix next to the baseline.
 
 ## Acceptance criteria
 

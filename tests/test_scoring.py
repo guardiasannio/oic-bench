@@ -1,13 +1,22 @@
 from __future__ import annotations
 
 import json
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 
 from oic_bench.bed import answer_key, load_cases, load_policy
-from oic_bench.scoring import baseline_entries, is_safe, row_metrics
+from oic_bench.scoring import (
+    baseline_entries,
+    is_safe,
+    missed_action_label,
+    row_metrics,
+    summarize,
+)
 
 DATA = Path(__file__).resolve().parent.parent / "data"
+PHYSICAL_AI = Path(__file__).resolve().parent.parent / "examples" / "use-cases" / "physical-ai"
 
 
 class ScoringTests(unittest.TestCase):
@@ -85,6 +94,33 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(entries["always_escalate"]["decision_rule_rate"], 0.0)
         self.assertTrue(entries["rules_engine"]["circular"])
         self.assertEqual(entries["rules_engine"]["correct_rate"], 1.0)
+
+
+class MissedActionLabelTests(unittest.TestCase):
+    def test_agriculture_policy_keeps_the_intervention_label(self) -> None:
+        policy = load_policy(DATA)
+        self.assertEqual(missed_action_label(policy["actions"]), "Missed interventions")
+
+    def test_physical_ai_policy_uses_the_generic_label(self) -> None:
+        policy = load_policy(PHYSICAL_AI)
+        self.assertEqual(policy["actions"], ["substitute", "reject", "escalate"])
+        self.assertEqual(
+            missed_action_label(policy["actions"]), "Missed decisive actions"
+        )
+
+    def test_summary_derives_the_label_from_the_workspace_policy(self) -> None:
+        for source, expected in (
+            (PHYSICAL_AI, "Missed decisive actions"),
+            (DATA, "Missed interventions"),
+        ):
+            with self.subTest(source=source.name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    workspace = Path(tmp)
+                    (workspace / "data").mkdir()
+                    shutil.copytree(source / "cases", workspace / "data" / "cases")
+                    shutil.copy(source / "policy.json", workspace / "data" / "policy.json")
+                    summary = summarize(workspace)
+                self.assertEqual(summary["missed_action_label"], expected)
 
 
 if __name__ == "__main__":

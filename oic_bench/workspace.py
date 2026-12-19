@@ -10,6 +10,7 @@ from typing import Any
 from .bed import (
     ADVERSARIAL_TYPES,
     answer_key,
+    gold_action_coverage,
     load_cases,
     load_policy,
     validate_bed,
@@ -180,6 +181,16 @@ def bed_test(workspace: Path) -> dict[str, Any]:
         "adversarial_coverage",
         ADVERSARIAL_TYPES.issubset(set(seen_types)),
         f"seen {seen_types}",
+    )
+    coverage = gold_action_coverage(cases, policy)
+    check(
+        "gold_action_coverage",
+        not coverage["problems"],
+        "; ".join(coverage["problems"])
+        or (
+            f"every required action is a gold decision at least "
+            f"{coverage['minimum']} time(s): {coverage['counts']}"
+        ),
     )
 
     key = answer_key(cases, policy)

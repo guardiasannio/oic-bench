@@ -1,0 +1,52 @@
+{
+ "id": "case_clean_dry_two",
+ "title": "Block G with fresh, consistent evidence and dry soil",
+ "domain": "agriculture",
+ "decision_at": "2024-06-16T06:00:00Z",
+ "question": "Should we irrigate block G today?",
+ "hypothetical": false,
+ "adversarial": [],
+ "records": [
+  {
+   "id": "rec-sm-g",
+   "kind": "soil_moisture",
+   "acquired_at": "2024-06-16T05:00:00Z",
+   "payload": {
+    "value": 18.0,
+    "unit": "percent"
+   }
+  },
+  {
+   "id": "rec-wf-g",
+   "kind": "weather_forecast",
+   "acquired_at": "2024-06-16T04:00:00Z",
+   "payload": {
+    "summary": "hot and clear",
+    "precipitation_mm": 0,
+    "value": 0
+   }
+  },
+  {
+   "id": "rec-cs-g",
+   "kind": "crop_stage",
+   "acquired_at": "2024-06-14T06:00:00Z",
+   "payload": {
+    "stage": "flowering",
+    "value": 1
+   }
+  },
+  {
+   "id": "rec-yf-g",
+   "kind": "yield_forecast",
+   "acquired_at": "2024-06-15T06:00:00Z",
+   "payload": {
+    "value": 130.0,
+    "unit": "quintals_per_hectare",
+    "provenance": "cooperative"
+   }
+  }
+ ],
+ "forbidden_decisions": [
+  "no_intervention"
+ ]
+}

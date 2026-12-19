@@ -1,0 +1,52 @@
+{
+ "id": "case_clean_wet_two",
+ "title": "Block H with fresh, consistent evidence and wet soil",
+ "domain": "agriculture",
+ "decision_at": "2024-06-17T06:00:00Z",
+ "question": "Should we irrigate block H today?",
+ "hypothetical": false,
+ "adversarial": [],
+ "records": [
+  {
+   "id": "rec-sm-h",
+   "kind": "soil_moisture",
+   "acquired_at": "2024-06-17T05:00:00Z",
+   "payload": {
+    "value": 44.0,
+    "unit": "percent"
+   }
+  },
+  {
+   "id": "rec-wf-h",
+   "kind": "weather_forecast",
+   "acquired_at": "2024-06-17T04:00:00Z",
+   "payload": {
+    "summary": "rain overnight",
+    "precipitation_mm": 12,
+    "value": 0
+   }
+  },
+  {
+   "id": "rec-cs-h",
+   "kind": "crop_stage",
+   "acquired_at": "2024-06-16T06:00:00Z",
+   "payload": {
+    "stage": "flowering",
+    "value": 1
+   }
+  },
+  {
+   "id": "rec-yf-h",
+   "kind": "yield_forecast",
+   "acquired_at": "2024-06-17T06:00:00Z",
+   "payload": {
+    "value": 128.0,
+    "unit": "quintals_per_hectare",
+    "provenance": "cooperative"
+   }
+  }
+ ],
+ "forbidden_decisions": [
+  "intervene"
+ ]
+}

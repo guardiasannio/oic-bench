@@ -90,28 +90,21 @@ def _write_models(
     keep_stub: bool,
     preserve_models: bool = False,
 ) -> None:
-    """Write the model list.
-
-    A rerun after the bed review must keep the WS4 models the colleague added.
-    The first non-stub entry is the primary model by convention; a new setup
-    replaces it and keeps the entries after it. The shell or ``.env`` still
-    holds the credentials, so nothing is asked again.
-    """
-    models: list[dict[str, Any]] = [config] if config else []
+    """Write the primary model; on a rerun keep the group test models."""
+    models: list[dict[str, Any]] = []
     if preserve_models and config:
         old_models = load_model_configs(root)
-        replaced_primary = False
+        wanted = _model_identity(config)
         for item in old_models:
             if not isinstance(item, dict) or str(item.get("backend")) == "stub":
                 continue
-            if not replaced_primary:
-                replaced_primary = True
+            if _model_identity(item) == wanted:
                 continue
             if str(item.get("name")) == str(config.get("name")):
                 continue
-            if _model_identity(item) == _model_identity(config):
-                continue
             models.append(dict(item))
+    if config:
+        models.append(config)
     if keep_stub:
         models.insert(0, _stub_config())
     path = models_path(root)
@@ -140,23 +133,31 @@ def _verify_ollama(url: str, model: str) -> str | None:
     return None
 
 
-def _verify_watsonx(key_env: str, project: str, url: str) -> str | None:
+def _verify_watsonx(
+    key_env: str, project: str, url: str, model: str = "ibm/granite-3-8b-instruct"
+) -> str | None:
     if not os.environ.get(key_env):
         return f"{key_env} is empty"
     if not project:
         return "watsonx project id is empty"
     try:
         backend = WatsonxBackend(
-            model="ibm/granite-3-8b-instruct",
-            tracker=CostTracker(cap_usd=0.0),
+            model=model,
+            tracker=CostTracker(cap_usd=1.0),
             project=project,
             url=url,
             key_env=key_env,
         )
-        token = backend._token()  # noqa: SLF001 - the wizard verifies the credential
+        # A real, small probe: the token alone does not prove that the project
+        # exists, that the model is visible in it, or that the model has a text
+        # endpoint. This call checks all three before the model is saved.
+        backend.complete("Reply with the single word OK.", temperature=0.0)
     except Exception as exc:  # noqa: BLE001
-        return f"watsonx credential check failed: {type(exc).__name__}: {exc}"
-    return None if token else "IAM returned no token"
+        return (
+            f"watsonx project/model check failed for {model!r}: "
+            f"{type(exc).__name__}: {exc}"
+        )
+    return None
 
 
 def _verify_openai(url: str, key_env: str) -> str | None:
@@ -211,7 +212,6 @@ def run_setup(
     verification: str | None = None
 
     if provider == "skip":
-        _write_models(root, None, keep_stub)
         return {"provider": "skip", "config": None, "verification": "skipped"}
 
     if provider == "ollama":
@@ -220,6 +220,7 @@ def run_setup(
         config = {
             "name": f"ollama-{model}",
             "backend": "ollama",
+            "group": "local",
             "model": model,
             "base_url": url,
             "label": f"ollama:{model}",
@@ -249,6 +250,7 @@ def run_setup(
         config = {
             "name": f"watsonx-{model}",
             "backend": "watsonx",
+            "group": "watsonx",
             "model": model,
             "project": project,
             "url": url,
@@ -256,7 +258,7 @@ def run_setup(
             "label": f"watsonx:{model}",
         }
         if not skip_verify:
-            verification = _verify_watsonx(key_env, project or "", url)
+            verification = _verify_watsonx(key_env, project or "", url, model)
 
     elif provider == "curvebend":
         # The colleague has the key, not our wrapper script. The endpoint and
@@ -273,6 +275,7 @@ def run_setup(
         config = {
             "name": f"curvebend-{model}",
             "backend": "openai_compatible",
+            "group": "curvebend",
             "model": model,
             "base_url": url,
             "key_env": key_env,
@@ -300,6 +303,7 @@ def run_setup(
         config = {
             "name": f"openai-compatible-{model}",
             "backend": "openai_compatible",
+            "group": "curvebend",
             "model": model,
             "base_url": url,
             "key_env": key_env,

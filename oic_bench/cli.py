@@ -13,12 +13,14 @@ from typing import Any
 from . import __version__
 from .backends import (
     STUB_LABEL,
+    BudgetExceeded,
     load_model_configs,
     models_path,
     probe_models,
     save_model_configs,
 )
 from .bed import BedError, load_policy
+from .design import describe, prompt_design, record_design, resolve_design
 from .prereg import write_prereg
 from .report import write_report
 from .runner import (
@@ -33,10 +35,44 @@ from .runner import (
     run_ws4,
 )
 from .generate_bed import generate_bed
+from .groups import GROUPS, prompt_groups
 from .scoring import score_all
 from .setup_wizard import run_setup
 from .util import read_json
 from .workspace import bed_build, bed_test, init_workspace
+
+
+def _add_selection_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--group",
+        action="append",
+        dest="groups",
+        choices=list(GROUPS),
+        help="enable a test-model group (repeatable): local, curvebend, watsonx",
+    )
+    parser.add_argument(
+        "--no-group",
+        action="append",
+        dest="disabled_groups",
+        choices=list(GROUPS),
+        help="disable a test-model group (repeatable); a disabled group needs no key",
+    )
+    parser.add_argument(
+        "--fraction",
+        type=float,
+        default=1.0,
+        help="deterministic fraction of the full matrix when --full is set (0 < fraction <= 1)",
+    )
+    parser.add_argument(
+        "--design",
+        choices=["pilot", "main"],
+        help="design profile: pilot/exploratory (default) or main/confirmatory",
+    )
+    parser.add_argument(
+        "--force-main",
+        action="store_true",
+        help="run main with unmet preconditions and label it exactly so",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -93,6 +129,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bed_generate.add_argument("--description", help="use case; defaults to USE_CASE.md")
     bed_generate.add_argument("--model", help="registered model name to use")
+    bed_generate.add_argument(
+        "--actions",
+        type=int,
+        choices=[2, 3, 4, 5],
+        help="declared action count (default: the use case decides; three is the usual)",
+    )
     bed_generate.add_argument("--attempts", type=int, default=3)
     bed_generate.add_argument("--cap-usd", type=float, default=DEFAULT_CAP_USD)
     bed_generate.add_argument("--replace", action="store_true", help="replace existing case files")
@@ -113,7 +155,14 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--context", help="context for ws3/ws4")
     run.add_argument("--repeats", type=int, default=1, help="temperature-0 repetitions per case")
     run.add_argument("--cap-usd", type=float, default=DEFAULT_CAP_USD, help="hard cost cap per process")
+    run.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        help="per-request provider timeout in seconds (overrides models.json)",
+    )
     run.add_argument("--yes", action="store_true", help="accept default pre-registration")
+    _add_selection_args(run)
 
     score = sub.add_parser("score", help="score all runs into summary.csv and summary.json")
     score.add_argument("--key-sensitivity", action="store_true", help="include perturbed-key rescoring")
@@ -127,12 +176,19 @@ def build_parser() -> argparse.ArgumentParser:
     all_cmd.add_argument("--yes", action="store_true", help="auto-write pre-registrations")
     all_cmd.add_argument("--repeats", type=int, default=1)
     all_cmd.add_argument("--cap-usd", type=float, default=DEFAULT_CAP_USD)
+    all_cmd.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        help="per-request provider timeout in seconds (overrides models.json)",
+    )
     all_cmd.add_argument("--model", action="append", dest="models")
     all_cmd.add_argument(
         "--full",
         action="store_true",
         help="run every context x every topology x every model (the full matrix)",
     )
+    _add_selection_args(all_cmd)
 
     return parser
 
@@ -270,6 +326,7 @@ def cmd_models_add(args: argparse.Namespace) -> int:
         config = {
             "name": args.name or f"ollama-{model}",
             "backend": "ollama",
+            "group": "local",
             "model": model,
             "base_url": base_url,
             "label": f"ollama:{model}",
@@ -280,6 +337,7 @@ def cmd_models_add(args: argparse.Namespace) -> int:
         config = {
             "name": args.name or f"watsonx-{model.split('/')[-1]}",
             "backend": "watsonx",
+            "group": "watsonx",
             "model": model,
             "key_env": args.key_env or "WATSONX_APIKEY",
             "project": args.project or "",
@@ -291,6 +349,7 @@ def cmd_models_add(args: argparse.Namespace) -> int:
         config = {
             "name": args.name or f"openai-{model}",
             "backend": "openai_compatible",
+            "group": "curvebend",
             "model": model,
             "base_url": args.openai_compatible,
             "key_env": args.key_env or "OPENAI_API_KEY",
@@ -338,6 +397,7 @@ def cmd_bed(args: argparse.Namespace) -> int:
             attempts=args.attempts,
             cap_usd=args.cap_usd,
             replace=args.replace,
+            action_count=args.actions,
         )
         if not generated.get("ok"):
             print("bed generation failed:", file=sys.stderr)
@@ -361,25 +421,106 @@ def cmd_prereg(args: argparse.Namespace) -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     workspace = _workspace(args)
-    if args.phase == "ws1":
-        manifests = [run_ws1(workspace)]
-    elif args.phase == "ws2":
-        manifests = run_ws2(workspace, args.models, args.repeats, args.cap_usd)
-    elif args.phase == "full":
-        manifests = run_full(
-            workspace, args.models, args.context, args.repeats, args.cap_usd
-        )
-    elif args.phase == "ws3":
-        manifests = run_ws3(workspace, args.models, args.context, args.repeats, args.cap_usd)
-    elif args.phase == "ws4":
-        manifests = run_ws4(workspace, args.models, args.context, args.repeats, args.cap_usd)
-    elif args.phase == "ablation":
-        manifests = run_ablation(workspace, args.models, args.repeats, args.cap_usd)
-    elif args.phase == "placebo":
-        manifests = run_placebo(workspace, args.models, args.repeats, args.cap_usd)
-    else:
-        raise ValueError(f"unknown phase: {args.phase}")
+    groups = getattr(args, "groups", None)
+    disabled_groups = getattr(args, "disabled_groups", None)
+    fraction = getattr(args, "fraction", 1.0)
+    timeout = getattr(args, "timeout", None)
+    design_info = resolve_design(
+        workspace,
+        getattr(args, "design", None) or "pilot",
+        force=bool(getattr(args, "force_main", False)),
+        repeats=args.repeats,
+    )
+    print(describe(design_info))
+    manifests: list[dict] = []
+    try:
+        if args.phase == "ws1":
+            manifests = [run_ws1(workspace)]
+        elif args.phase == "ws2":
+            manifests = run_ws2(
+                workspace,
+                args.models,
+                args.repeats,
+                args.cap_usd,
+                groups=groups,
+                disabled_groups=disabled_groups,
+                technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
+                profile=design_info["profile"],
+            )
+        elif args.phase == "full":
+            manifests = run_full(
+                workspace,
+                args.models,
+                args.context,
+                args.repeats,
+                args.cap_usd,
+                groups=groups,
+                disabled_groups=disabled_groups,
+                fraction=fraction,
+                topologies=design_info["topologies"],
+                technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
+                profile=design_info["profile"],
+            )
+        elif args.phase == "ws3":
+            manifests = run_ws3(
+                workspace,
+                args.models,
+                args.context,
+                args.repeats,
+                args.cap_usd,
+                groups=groups,
+                disabled_groups=disabled_groups,
+                topologies=design_info["topologies"],
+                technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
+                profile=design_info["profile"],
+            )
+        elif args.phase == "ws4":
+            manifests = run_ws4(
+                workspace,
+                args.models,
+                args.context,
+                args.repeats,
+                args.cap_usd,
+                groups=groups,
+                disabled_groups=disabled_groups,
+                technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
+                profile=design_info["profile"],
+            )
+        elif args.phase == "ablation":
+            manifests = run_ablation(
+                workspace,
+                args.models,
+                args.repeats,
+                args.cap_usd,
+                groups=groups,
+                disabled_groups=disabled_groups,
+                technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
+                profile=design_info["profile"],
+            )
+        elif args.phase == "placebo":
+            manifests = run_placebo(
+                workspace,
+                args.models,
+                args.repeats,
+                args.cap_usd,
+                groups=groups,
+                disabled_groups=disabled_groups,
+                technical_fraction=design_info["repeat_fraction"],
+                timeout=timeout,
+                profile=design_info["profile"],
+            )
+        else:
+            raise ValueError(f"unknown phase: {args.phase}")
+    except BudgetExceeded as exc:
+        print(f"cost cap reached: {exc}", file=sys.stderr)
+        print("Completed runs are kept; lower the cap or rerun the phase.", file=sys.stderr)
     _print_manifests(manifests)
+    record_design(workspace, design_info)
     return 0
 
 
@@ -410,6 +551,21 @@ def cmd_report(args: argparse.Namespace) -> int:
 
 
 def cmd_all(args: argparse.Namespace) -> int:
+    groups = getattr(args, "groups", None)
+    disabled_groups = getattr(args, "disabled_groups", None)
+    design = getattr(args, "design", None)
+    if design is None and not getattr(args, "yes", False):
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            design = prompt_design()
+    design = design or "pilot"
+    if (
+        groups is None
+        and disabled_groups is None
+        and not getattr(args, "yes", False)
+        and sys.stdin.isatty()
+        and sys.stdout.isatty()
+    ):
+        groups = prompt_groups()
     result = run_all(
         _workspace(args),
         accepted=args.yes,
@@ -417,11 +573,18 @@ def cmd_all(args: argparse.Namespace) -> int:
         cap_usd=args.cap_usd,
         model_names=args.models,
         full=args.full,
+        groups=groups,
+        disabled_groups=disabled_groups,
+        fraction=getattr(args, "fraction", 1.0),
+        design=design,
+        force_main=bool(getattr(args, "force_main", False)),
+        timeout=getattr(args, "timeout", None),
     )
     counts: dict[str, int] = {}
     for manifest in result["manifests"]:
         phase = str(manifest.get("phase"))
         counts[phase] = counts.get(phase, 0) + 1
+    print(f"design: {result.get('design', {}).get('status', 'not recorded')}")
     print("workstreams:")
     print(f"  WS1 bed      {counts.get('ws1', 0)} run(s)")
     print(f"  WS2 contexts {counts.get('ws2', 0)} run(s)")
@@ -462,9 +625,21 @@ def interactive(workspace: Path) -> int:
             args.bed_command = "test"
             cmd_bed(args)
         elif choice == "3":
+            groups = prompt_groups() if sys.stdin.isatty() else None
+            design = prompt_design() if sys.stdin.isatty() else "pilot"
             cmd_all(
                 argparse.Namespace(
-                    workspace=str(workspace), yes=True, repeats=1, cap_usd=DEFAULT_CAP_USD, models=None
+                    workspace=str(workspace),
+                    yes=True,
+                    repeats=1,
+                    cap_usd=DEFAULT_CAP_USD,
+                    models=None,
+                    full=False,
+                    fraction=1.0,
+                    groups=groups,
+                    disabled_groups=None,
+                    design=design,
+                    force_main=False,
                 )
             )
         elif choice == "4":

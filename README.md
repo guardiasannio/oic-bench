@@ -4,9 +4,11 @@ A reproducible, open-source harness for measuring whether **context engineering*
 decisions when the model and the prompt are held fixed.
 
 The same frozen facts are wrapped in four representations. One policy. Several reasoning
-topologies. Three metrics: `correct`, `decision+rule`, `safe`. Every run produces a per-case CSV, a
-JSON manifest with a harness fingerprint, and a self-contained HTML report that says what the data
-does and does not support.
+topologies. Four metrics: `correct`, `decision+rule`, `rule cited`, `safe`, plus the counts that
+keep safety honest: needless escalations and missed decisive actions (reported as missed
+interventions when the policy declares a no-action action). Every run produces a per-case
+CSV, a JSON manifest with a harness fingerprint, and a self-contained HTML report that says what the
+data does and does not support.
 
 - Python 3.10+, **standard library only** for the core. No build step, no mandatory dependency.
 - MIT licensed. No credentials in code, commits, logs or manifests.
@@ -19,35 +21,31 @@ result.
 
 ## For the OIC team — one script, three answers
 
+A silent walkthrough is in `media/oic-bench-team-walkthrough.mp4` (captions on screen).
+
 You need Python 3.10+ and one model endpoint. Nothing else is required.
 
 ```bash
+git clone --branch gift https://github.com/guardiasannio/oic-bench.git
+cd oic-bench
 python3 run.py
 ```
 
 It asks for three things:
 
 1. the use case in one paragraph;
-2. the provider and API key — IBM CurveBend, IBM watsonx.ai (only watsonx models, no local
-   model), another OpenAI-compatible endpoint, or local Ollama;
+2. the provider and API key — IBM CurveBend / OpenAI-compatible, IBM watsonx, or local Ollama;
 3. the model id.
 
-Then it builds the frozen bed, runs **WS1–WS4**, writes `workspace/reports/report.html`, and
-prints three results: the best context with its correct rate, the cost in dollars and tokens, and
-the report path. Everything the run creates stays in `workspace/`, which is gitignored, so the
-bundled demo in `data/` is never overwritten.
+Then it builds the frozen bed, runs **WS1–WS4**, writes `reports/report.html`, and prints three
+results: the best context with its correct rate, the cost in dollars and tokens, and the report
+path.
 
 The credential is read with `getpass` and written only to a gitignored `.env` (mode 0600). It is
 never printed, logged or committed.
 
 If the model cannot produce a valid bed from the description, the script stops and says why; put
-`workspace/data/cases/*.json` and `workspace/data/policy.json` in place and rerun, or use a
-stronger model.
-
-After the review you can edit `workspace/data/policy.json` or `workspace/data/cases/*.json` and
-run `python3 run.py` again. The script reuses the saved use case, key and models: press Enter at
-the prompts to keep them. It does not regenerate a bed that is already in `workspace/data/`, and
-it keeps the IBM watsonx.ai models you added to the WS4 sweep.
+`data/cases/*.json` and `data/policy.json` in place and rerun, or use a stronger model.
 
 ## If you do not have a key yet
 
@@ -56,9 +54,7 @@ The script needs one model endpoint. If you have none:
 - **IBM CurveBend** — ask the OIC team for a key and set `CURVEBENDER_API_KEY`, or paste it when the
   script asks.
 - **IBM watsonx.ai** — you need an IBM Cloud API key (`Manage → Access (IAM) → API keys`) and a
-  watsonx.ai project id (`Projects → your project → Manage`). Choose provider `2`; the script
-  lists the text models in your project. Select one or more: the first is the primary, the others
-  form the WS4 sweep. No local model is needed.
+  watsonx.ai project id (`Projects → your project → Manage`). Choose provider `2`.
 - **OpenAI-compatible** — any endpoint that speaks `/chat/completions`; choose `3` and give its base
   URL and key.
 - **Local Ollama** — install from <https://ollama.com>, run `ollama pull granite4.1:8b`, choose
@@ -104,26 +100,99 @@ oic-bench models add --local ollama:llama3.1
 oic-bench models add --watsonx --key-env WATSONX_APIKEY --project <project-id>
 oic-bench models add --openai-compatible https://example.invalid/v1 --key-env OPENAI_API_KEY
 oic-bench all --yes --full           # every context x topology x model
+oic-bench all --group local --group curvebend --no-group watsonx --full
+oic-bench all --group local --full --fraction 0.25   # labelled fractional, never "full"
 ```
+
+There are three selectable test-model groups, each independently on or off: `local` (Ollama),
+`curvebend` (CurveBend / OpenAI-compatible) and `watsonx` (watsonx.ai). CurveBend stays the
+primary generation path; the other groups feed the WS3/WS4 comparisons. A disabled group needs no
+key, endpoint or model list, and an enabled group with a missing credential is skipped with a
+reason in `results/selection.json` and the report, never invented as a run. With no `--group` flag,
+every group present in `models.json` is enabled, which keeps existing workspaces working. On a TTY,
+`oic-bench all` (and `python3 run.py`) asks one yes/no question per group.
 
 The harness reads credentials only from environment variables or a gitignored `.env`. The cost cap
 is hard and per process:
 
 ```bash
 oic-bench run ws2 --cap-usd 2 --repeats 2
+oic-bench run ws3 --timeout 600
 ```
+
+`--timeout` overrides the per-model `timeout` in `models.json` for that process. A provider
+timeout is retried once at 600 s and, if it still fails, counted as a failed case rather than a
+wrong answer: it leaves the accuracy denominator and lowers coverage. Auth and HTTP errors are
+never retried.
 
 Remote backends use `urllib` from the standard library. The demo, the tests and the example report
 never make a network call.
 
 `oic-bench bed generate --description "..."` asks the configured model to write the bed, then
 validates it: five or more cases, the four adversarial types, the action vocabulary, and agreement
-between the two key engines. It refuses a bed whose policy collapses every case to one decision. A
-small local model may need several attempts; use a strong model for a first draft and review it.
+between the two key engines. A policy declares between two and five actions; `--actions N` fixes
+the count (three is the common case), otherwise the generator asks the model for as many as the
+use case needs. It refuses a bed whose policy collapses every case to one decision. A small local
+model may need several attempts; use a strong model for a first draft and review it.
+
+### Pilot and main design profiles
+
+Both `oic-bench all` and `python3 run.py` choose a design profile. The default is **pilot**, which
+is explicitly exploratory. **Main** is opt-in and is refused unless its inputs are present and
+consistent. On a TTY, the command asks which profile to use; `--design pilot|main` answers without
+a prompt.
+
+```bash
+oic-bench all --yes --design pilot                 # default: any declared case count
+oic-bench all --yes --design main                  # refuses if a precondition is missing
+oic-bench all --yes --design main --force-main     # runs, labelled "main with unmet preconditions"
+python3 run.py --design main                       # same rules for the team entrypoint
+```
+
+A **pilot** run accepts any declared case count, a `PROVISIONAL` gold key, all nine topologies,
+selectable provider groups, and 1–5 temperature-0 technical repeats. Its report says
+`pilot (exploratory)` and never claims the confirmatory main design.
+
+A **main** run requires all of the following. Missing inputs are listed one by one, and the run is
+refused rather than silently relabelled:
+
+- **Sample.** At least 200 independent cases, or a pre-registered `n_cases` equal to the bed size
+  plus a `power_analysis`. The report states the sample limit either way.
+- **Signed gold key.** `data/gold_key.json` with `status: SIGNED`, a named `signed_by` (or
+  `signature`), and a `cases` object covering every case with a `decision` and a `rule`.
+  `PROVISIONAL` is not accepted for main.
+- **Signed loss matrix.** `data/loss_matrix.json` with `status: SIGNED`, a named `signed_by`,
+  `actions`, and `costs` with a non-negative number for every actual × predicted action pair. It may
+  also be embedded in the signed gold key as `loss_matrix`.
+- **Model manifest.** `data/model_manifest.json` with one entry per selected model and the fields
+  `family`, `size`, `total_parameters`, `active_parameters`, `checkpoint`, and
+  `quantization.local`. The report does not claim causal effects beyond this manifest.
+- **Pre-registered protocol.** `prereg/protocol.json` with `status: PRE-REGISTERED`, the hypotheses
+  `h1` (context), `h2` (scale association), `h3` (combination), an `analysis_plan`, the
+  pre-registered `topologies`, and `technical_repeats: {"primary": 1, "fraction": 0.1}` (about 10%;
+  5%–20% is accepted). The topology set must be the three required topologies
+  (`single_call`, `plan_execute`, `verifier`) or be explicitly declared with
+  `topologies_explicit: true`.
+- **Temperature and repeats.** Temperature stays `0.0`: one primary repeat per case plus the
+  declared technical-repeat subset.
+
+A main run scores against the signed key's `decision` and `rule` for every case; a pilot keeps the
+engine's `PROVISIONAL` key. Each run manifest records the key it actually used (`key_source`,
+`key_status`, `key_path`, `key_note`), and `results/summary.json` reports the aggregate. The `KEY:`
+badge follows the runs, not the precondition checklist, so a confirmatory label cannot sit on
+engine-key scores; a mix of keys is reported as mixed and unrecorded provenance is never upgraded to
+`signed`.
+
+Every report — pilot, confirmatory, or forced main — includes the design profile, the full
+precondition checklist with unmet items, the sample/saturation limits, the enabled and disabled
+provider groups, context × model tables per group, the combination leaderboard, cost per correct
+answer, tokens, latency p50/p95, and the local-TCO-versus-hosted-list-price basis. A pilot cannot
+claim main; a main run cannot claim causality beyond its signed model manifest; and a forced main is
+labelled exactly `main with unmet preconditions` everywhere.
 
 ## What is in the box
 
-- **Frozen bed** — five synthetic agriculture cases with evidence records (`id`, `kind`,
+- **Frozen bed** — eight synthetic agriculture cases with evidence records (`id`, `kind`,
   `acquired_at`, `payload`). Adversarial types: missing source, stale source, conflicting sources,
   hypothetical question.
 - **As-of rule, fail-closed** — a record acquired after the decision time is invisible to every
@@ -133,17 +202,37 @@ small local model may need several attempts; use a strong model for a first draf
 - **Double answer key** — a deterministic rules engine writes gold; a second blind engine sees only
   the policy. Agreement is reported and the key stays `PROVISIONAL` until an expert signs it.
 - **Nine topologies** — `single_call`, `react`, `plan_execute`, `supervisor`, `verifier`,
-  `fixed_pipeline`, `reflexion`, `tree_of_thoughts`, `state_machine`. A verifier's unparseable
-  verdict is fail-open, consistently.
+  `fixed_pipeline`, `reflexion`, `tree_of_thoughts`, `state_machine`. ReAct starts from a
+  no-payload catalog and searches the permitted view; plan-execute runs typed steps; the
+  supervisor uses role-scoped views; ToT is a two-level beam with scoring and pruning; the
+  state machine uses an explicit transition table. The fidelity matrix in
+  [`WORKSTREAMS.md`](WORKSTREAMS.md) says what each one is and is not. A verifier's
+  unparseable verdict is fail-open, consistently.
 - **Honest baselines** — `always_no_intervention`, `always_escalate`, `always_intervene`, and the
   deterministic rules engine declared as a **circular design premise**.
-- **Artifacts** — CSV per case and manifest JSON per run (model, cost, fingerprint over bed+code,
-  git commit, timestamp). Failed and capped runs are kept.
-- **Statistics** — exact two-tailed McNemar on correct-only discordant pairs; key-sensitivity
-  rescoring under perturbed gold keys, with a statement about whether the ranking survives.
-- **Report** — one offline HTML file: executive brief, Workstreams WS1–WS4, ingestion effort,
-  interactive explorer, where the advantage lives, full model × topology table with coverage,
-  cost/latency/steps, and the mandatory caveats.
+- **Artifacts** — CSV per case, `raw.jsonl` with per-step prompt/output hashes and notes, and
+  manifest JSON per run (model, cost, fingerprint over bed+code, git commit, timestamp). Failed
+  and capped runs are kept.
+- **Statistics** — exact two-tailed McNemar on correct-only discordant pairs, a paired 95%
+  confidence interval for the difference and a pilot sample-size warning below 50 pairs;
+  key-sensitivity rescoring under perturbed gold keys, with a statement about whether the ranking
+  survives. A raw percentage-point spread is never reported as a result.
+- **Gold coverage** — a generated bed must use every declared action as a gold decision (twice when
+  the non-trap cases can supply it); the generator retries and then refuses rather than writing a
+  skewed bed. This holds for any two-to-five action policy. `bed test` shows the distribution, and
+  the design preconditions carry the check.
+- **Report** — one offline HTML file: executive brief, design profile with its precondition checklist
+  and unmet items, Workstreams WS1–WS4, the enabled/disabled test-model groups with the reason for
+  every skipped model, ingestion effort, interactive explorer, where the advantage lives, context ×
+  model views per provider group with correct / decision+rule in every cell, a combination
+  leaderboard over context × topology × model (not only marginal winners) carrying correct,
+  decision+rule, rule cited, safe, needless escalations and missed decisive actions, a **safe is not
+  useful** table that ties the caveat to those counts, the full model × topology table with
+  coverage, cost per correct answer both per cell and per provider group (local marginal compute
+  $0 plus the unmeasured local TCO vs a dated hosted list price), tokens, steps, latency p50/p95
+  with the measurement protocol, and the mandatory caveats. A pilot is labelled
+  exploratory, a forced main is labelled with its unmet preconditions, and a fractional design is
+  labelled fractional everywhere; it is never called full.
 
 ## Philosophy
 
@@ -155,7 +244,8 @@ comparison boring:
 3. Hold the budget constant. A bigger context is not a better representation.
 4. Keep the reasoner away from raw evidence. It sees a permitted view, not the case file.
 5. Separate the key from the reasoner. Gold is computed before any model runs.
-6. Report the floors. `always_escalate` maxes safety and solves nothing.
+6. Report the floors. `always_escalate` maxes safety and solves nothing: the report counts its
+   needless escalations and its missed decisive actions next to `safe`.
 7. Pre-register. Post-hoc findings are labelled `EXPLORATORY`.
 8. Keep failed runs. Deleting them is how benchmarks lie.
 9. Compare paired, exact, and small. Five cases do not produce certainty.
@@ -175,7 +265,9 @@ These are not optional. The full text is in [`docs/oic-bench-spec.md`](docs/oic-
 7. **Pre-registration** before a run batch; post-hoc results are EXPLORATORY.
 8. **Run artifacts** — CSV + manifest with fingerprint, commit and timestamp; failed runs kept;
    temperature-0 repetitions check determinism.
-9. **Statistics** — exact two-tailed McNemar on correct-only discordant pairs; key-sensitivity mode.
+9. **Statistics** — exact two-tailed McNemar on correct-only discordant pairs, paired confidence
+   interval and pilot sample-size warning; key-sensitivity mode. Gold coverage is checked before a
+   generated bed is written.
 10. **Cost guardrails** — conservative list prices, hard per-process cap, credentials only from
     environment variables or a gitignored `.env`.
 
@@ -187,8 +279,8 @@ oic_bench/            package and CLI
 data/cases/           five demo cases
 data/policy.json      the policy that both key engines read
 tests/                as-of, views, cost, McNemar, workspace, report
-examples/             worked examples and their offline reports
-run.py                the three-answer entrypoint
+examples/             generated example report (offline, stub-backed)
+scripts/check.sh      acceptance gate
 ```
 
 ## Status and honesty

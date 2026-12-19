@@ -4,6 +4,7 @@
   "description": "Irrigation and escalation policy for the synthetic demo bed. This is a design premise, not an expert-approved regulation.",
   "actions": ["no_intervention", "intervene", "escalate"],
   "default_decision": "no_intervention",
+  "escalation_action": "escalate",
   "default_rule": "R-NO-ACTION",
   "required_kinds": ["soil_moisture", "weather_forecast", "crop_stage"],
   "freshness_hours": {

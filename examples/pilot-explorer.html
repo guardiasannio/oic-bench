@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Context Advantage Explorer</title>
+<meta name="claude:search" content="Interactive lab for the OIC Enterprise Context Advantage pilot. Compare four representations across seven models, inspect paired intervals, run-to-run reliability, cost and speed, and the evidence label behind each claim.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+:root{
+  --bg:#eef2f6; --panel:#ffffff; --ink:#111a22; --muted:#5a6673; --line:#d6dee6;
+  --navy:#0d2233; --navy-ink:#e7eef5; --accent:#16588f; --accent-ink:#fff;
+  --teal:#0d6e62; --warn:#8a4b00; --bad:#a32128;
+  --s1:#257de0; --s2:#f47230; --s3:#00b894;
+  --q0:#e9f2fc; --q1:#c6def8; --q2:#8fbdf0; --q3:#3f86d8; --q4:#124f96;
+  --q0i:#3c4b59; --q1i:#22394d; --q2i:#12283b; --q3i:#ffffff; --q4i:#ffffff;
+  --shadow:0 1px 2px rgba(13,34,51,.06),0 10px 26px rgba(13,34,51,.07);
+  --r:12px; color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0b1015; --panel:#141c24; --ink:#e9eff5; --muted:#9dabb7; --line:#27323d;
+  --navy:#0a141d; --navy-ink:#e7eef5; --accent:#5aa2e0; --accent-ink:#07131d;
+  --teal:#49c1b0; --warn:#e0a25a; --bad:#ef7a80;
+  --s1:#338ced; --s2:#e76624; --s3:#00a888;
+  --q0:#15222f; --q1:#17344f; --q2:#1c5488; --q3:#338ced; --q4:#8cc0f5;
+  --q0i:#c9d6e2; --q1i:#dbe7f3; --q2i:#eef5fc; --q3i:#08131d; --q4i:#08131d;
+  --shadow:0 1px 2px rgba(0,0,0,.35),0 12px 30px rgba(0,0,0,.4);
+  color-scheme:dark;
+}}
+:root[data-theme="dark"]{
+  --bg:#0b1015; --panel:#141c24; --ink:#e9eff5; --muted:#9dabb7; --line:#27323d;
+  --navy:#0a141d; --navy-ink:#e7eef5; --accent:#5aa2e0; --accent-ink:#07131d;
+  --teal:#49c1b0; --warn:#e0a25a; --bad:#ef7a80;
+  --s1:#338ced; --s2:#e76624; --s3:#00a888;
+  --q0:#15222f; --q1:#17344f; --q2:#1c5488; --q3:#338ced; --q4:#8cc0f5;
+  --q0i:#c9d6e2; --q1i:#dbe7f3; --q2i:#eef5fc; --q3i:#08131d; --q4i:#08131d;
+  --shadow:0 1px 2px rgba(0,0,0,.35),0 12px 30px rgba(0,0,0,.4);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans",system-ui,-apple-system,sans-serif;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));}
+.wrap{max-width:1200px;margin:0 auto}
+.top{background:var(--navy);color:var(--navy-ink);margin-inline:calc(-1*max(16px,env(safe-area-inset-left,0px)));padding-inline:max(16px,env(safe-area-inset-left,0px));padding-block:14px}
+.top .inner{max-width:1200px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between}
+.brand{font-family:"IBM Plex Mono",monospace;font-size:.74rem;letter-spacing:.16em;text-transform:uppercase;opacity:.75}
+.top .tag{font-family:"IBM Plex Mono",monospace;font-size:.7rem;border:1px solid rgba(231,238,245,.3);padding:4px 9px;border-radius:999px;opacity:.9}
+.hero{padding-block:20px 12px;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,.65fr);gap:22px;align-items:center}
+.hero h1{font-size:clamp(1.7rem,3.6vw,2.35rem);line-height:1.06;margin:.15rem 0 .5rem;letter-spacing:-.025em;text-wrap:balance}
+.hero p{margin:0;color:var(--muted);max-width:64ch;line-height:1.5;font-size:.95rem}
+.hero .stamp{font-family:"IBM Plex Mono",monospace;font-size:.72rem;color:var(--teal);letter-spacing:.12em;text-transform:uppercase}
+.verdictCard{background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--teal);border-radius:var(--r);padding:16px 18px;box-shadow:var(--shadow)}
+.verdictCard b{display:block;font-size:1.02rem;margin-bottom:6px}
+.verdictCard span{color:var(--muted);font-size:.86rem;line-height:1.5}
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:6px 0 0}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+.kpi .n{font-family:"IBM Plex Mono",monospace;font-size:1.15rem;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.kpi .l{font-size:.72rem;color:var(--muted);margin-top:1px}
+nav.tabs{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:color-mix(in oklab,var(--bg) 88%,transparent);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--line);display:flex;gap:4px;padding:8px 0;margin-top:18px;overflow-x:auto}
+nav.tabs button{border:1px solid transparent;background:transparent;color:var(--muted);padding:8px 13px;border-radius:999px;font:inherit;font-size:.86rem;cursor:pointer;white-space:nowrap}
+nav.tabs button[aria-selected="true"]{background:var(--panel);border-color:var(--line);color:var(--ink);box-shadow:var(--shadow)}
+.panel{padding-block:22px 10px;display:none}
+.panel.on{display:block}
+h2{font-size:1.3rem;margin:0 0 4px;letter-spacing:-.015em}
+p.note{color:var(--muted);margin:.15rem 0 14px;max-width:80ch;line-height:1.5;font-size:.9rem}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:0 0 14px}
+.seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.seg button{border:0;background:transparent;color:var(--muted);padding:7px 12px;font:inherit;font-size:.83rem;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+select{font:inherit;font-size:.84rem;padding:7px 10px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+.grid2{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:16px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
+.card h3{font-size:.95rem;margin:0;padding:13px 15px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:8px}
+.card h3 small{font-family:"IBM Plex Mono",monospace;font-size:.66rem;color:var(--muted);font-weight:400;letter-spacing:.04em}
+.heat{display:grid;grid-template-columns:158px repeat(4,minmax(58px,1fr));gap:7px;padding:13px}
+.heat .hd{font-size:.72rem;color:var(--muted);text-align:center;font-family:"IBM Plex Mono",monospace}
+.heat .m{font-size:.8rem;display:flex;align-items:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cell{border:1px solid transparent;border-radius:9px;min-height:62px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;
+  font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums;font-size:.95rem;line-height:1.15;position:relative}
+.cell small{font-size:.64rem;opacity:.8;margin-top:2px}
+.cell:hover,.cell:focus-visible{border-color:var(--accent);outline:none;transform:translateY(-1px)}
+.cell.sel{box-shadow:0 0 0 2px var(--accent) inset}
+.cell.q0{background:var(--q0);color:var(--q0i)}.cell.q1{background:var(--q1);color:var(--q1i)}
+.cell.q2{background:var(--q2);color:var(--q2i)}.cell.q3{background:var(--q3);color:var(--q3i)}
+.cell.q4{background:var(--q4);color:var(--q4i)}
+.cell .rowdot{position:absolute;top:6px;right:7px;width:7px;height:7px;border-radius:50%;background:var(--teal)}
+.legend{display:flex;flex-wrap:wrap;gap:12px;padding:0 13px 13px;font-size:.74rem;color:var(--muted);align-items:center}
+.legend i{display:inline-block;width:16px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.detail{padding:13px 15px;border-top:1px solid var(--line);font-size:.84rem;color:var(--muted);line-height:1.55;min-height:74px}
+.detail b{color:var(--ink)}
+.pairs{display:flex;flex-wrap:wrap;gap:6px;padding:12px 13px 0}
+.pairs button{border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:999px;padding:5px 10px;font:inherit;font-size:.76rem;cursor:pointer}
+.pairs button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.svgwrap{padding:8px 10px 4px;overflow-x:auto}
+svg text{font-family:"IBM Plex Mono",monospace;font-size:10px;fill:var(--muted)}
+.bars{padding:14px}
+.bar-row{display:grid;grid-template-columns:150px minmax(0,1fr) 58px;gap:10px;align-items:center;margin:6px 0}
+.bar-row .nm{font-size:.78rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.track{height:17px;background:color-mix(in oklab,var(--line) 55%,transparent);border-radius:5px;overflow:hidden}
+.fill{height:100%;background:var(--s1);border-radius:5px}
+.v{font-family:"IBM Plex Mono",monospace;font-size:.75rem;text-align:right;font-variant-numeric:tabular-nums}
+.toggle-row{display:flex;flex-wrap:wrap;gap:14px;padding:12px 15px;border-top:1px solid var(--line);font-size:.78rem;color:var(--muted)}
+.toggle-row label{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.claims{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:11px}
+.claim{padding:14px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel)}
+.claim h3{font-size:.92rem;margin:0 0 7px;line-height:1.35;border:0;padding:0}
+.claim p{margin:5px 0;font-size:.82rem;color:var(--muted);line-height:1.5}
+.label{display:inline-block;font-family:"IBM Plex Mono",monospace;font-size:.63rem;letter-spacing:.05em;padding:3px 7px;border-radius:999px;border:1px solid var(--line);margin-top:7px}
+.label.fact{color:var(--teal);border-color:color-mix(in oklab,var(--teal) 45%,var(--line))}
+.label.hyp{color:var(--warn);border-color:color-mix(in oklab,var(--warn) 45%,var(--line))}
+.label.unk{color:var(--bad);border-color:color-mix(in oklab,var(--bad) 45%,var(--line))}
+table.data{width:100%;border-collapse:collapse;font-size:.8rem}
+table.data th,table.data td{padding:6px 9px;border-bottom:1px solid var(--line);text-align:left}
+table.data th{font-family:"IBM Plex Mono",monospace;font-size:.65rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;font-weight:500}
+.tablewrap{overflow-x:auto;padding:0 14px 12px}
+.limits{margin:0;padding-left:17px;color:var(--muted);line-height:1.6;font-size:.86rem}
+.limits li{margin:4px 0}
+.ask{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;padding:16px 18px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);box-shadow:var(--shadow)}
+.ask .pill{font-family:"IBM Plex Mono",monospace;font-size:.68rem;color:var(--warn);border:1px solid color-mix(in oklab,var(--warn) 45%,var(--line));padding:5px 9px;border-radius:999px}
+ol.cond{margin:7px 0 0;padding-left:19px;color:var(--muted);line-height:1.5;font-size:.84rem}
+.matrix{display:grid;grid-template-columns:140px repeat(4,minmax(52px,1fr));gap:6px;padding:12px}
+.matrix .mh{font-size:.7rem;color:var(--muted);text-align:center;font-family:"IBM Plex Mono",monospace}
+.matrix .mm{font-size:.76rem;display:flex;align-items:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mcell{border-radius:8px;min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;font-family:"IBM Plex Mono",monospace;font-size:.72rem;border:1px solid transparent}
+.mcell:hover,.mcell.sel{border-color:var(--accent)}
+.mcell small{font-size:.6rem;opacity:.75}
+footer{margin-block:30px 44px;padding-top:12px;border-top:1px solid var(--line);color:var(--muted);font-size:.74rem;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between}
+.tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:7px 9px;border-radius:7px;font-size:.75rem;line-height:1.35;opacity:0;max-width:280px;z-index:40;transition:opacity .1s}
+@media (max-width:900px){.hero{grid-template-columns:1fr;align-items:start}.grid2{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:520px){.heat{grid-template-columns:108px repeat(4,minmax(44px,1fr));gap:5px;padding:9px}.cell{min-height:54px;font-size:.82rem}.bar-row{grid-template-columns:104px minmax(0,1fr) 52px}.ask{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="top"><div class="inner">
+  <span class="brand">OIC · Enterprise Context Advantage</span>
+  <span class="tag">pilot lab · DRAFT · INTERNAL REVIEW</span>
+</div></div>
+<div class="wrap">
+  <div class="hero">
+    <div>
+      <div class="stamp">Pilot · 12 cases · 66 measured cells</div>
+      <h1>Does better context change the decision?</h1>
+      <p>The same twelve cases, four evidence representations, seven models and nine reasoning procedures, three runs each. Move through the tabs to test the comparison yourself: switch the metric, pick a context pair, inspect a cell.</p>
+    </div>
+    <div class="verdictCard">
+      <b>Direction yes, not proven.</b>
+      <span>Graph representation 84/84, raw text 73/84 in the balanced test. No paired comparison is significant at 12 cases, the strongest model is at 100% with raw text, and the bed is saturated.</span>
+    </div>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><div class="n" id="k-cells">—</div><div class="l">measured cells</div></div>
+    <div class="kpi"><div class="n" id="k-cases">—</div><div class="l">cases per cell</div></div>
+    <div class="kpi"><div class="n" id="k-models">—</div><div class="l">models, three groups</div></div>
+    <div class="kpi"><div class="n">3×</div><div class="l">repeats at temperature 0</div></div>
+    <div class="kpi"><div class="n" id="k-cost">—</div><div class="l">hosted spend, main analysis</div></div>
+  </div>
+
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" id="tab-balanced" aria-selected="true" data-tab="balanced">Balanced test</button>
+    <button role="tab" id="tab-pairs" aria-selected="false" data-tab="pairs">Paired differences</button>
+    <button role="tab" id="tab-repeat" aria-selected="false" data-tab="repeat">Run-to-run</button>
+    <button role="tab" id="tab-cost" aria-selected="false" data-tab="cost">Cost &amp; speed</button>
+    <button role="tab" id="tab-reason" aria-selected="false" data-tab="reason">Reasoning</button>
+    <button role="tab" id="tab-claims" aria-selected="false" data-tab="claims">Claims &amp; limits</button>
+  </nav>
+
+  <section class="panel on" id="panel-balanced">
+    <h2>The balanced test</h2>
+    <p class="note">Seven models, four representations, the same twelve cases and one call per case. This is the only cell set where every model sees every representation. Click a cell for its interval, cost, speed and repeat agreement.</p>
+    <div class="toolbar">
+      <div class="seg" role="group" aria-label="Metric">
+        <button id="m-correct" aria-pressed="true">Correct decision</button>
+        <button id="m-rule" aria-pressed="false">Decision + rule</button>
+      </div>
+      <select id="model-filter" aria-label="Model filter"></select>
+      <div class="seg" role="group" aria-label="View">
+        <button id="v-heat" aria-pressed="true">Heatmap</button>
+        <button id="v-table" aria-pressed="false">Table</button>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h3>Context × model <small id="metric-caption">correct decision</small></h3>
+        <div class="heat" id="heat" role="grid" aria-label="Context by model"></div>
+        <div id="heat-table" hidden></div>
+        <div class="legend" id="heat-legend"></div>
+      </div>
+      <div class="card">
+        <h3>Cell detail <small>Wilson 95% interval</small></h3>
+        <div class="detail" id="cell-detail">Select a cell in the heatmap.</div>
+        <h3 style="border-top:1px solid var(--line)">Baselines <small>constant strategies</small></h3>
+        <div class="tablewrap" style="padding-top:8px"><table class="data"><thead><tr><th>Strategy</th><th>Correct</th><th>Note</th></tr></thead><tbody id="baselines"></tbody></table></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="panel-pairs">
+    <h2>Paired differences</h2>
+    <p class="note">Each row is one model: the difference in correct share between the chosen representations, with its Newcombe 95% interval from the exact paired test. If the interval crosses zero, the pair is a direction, not an effect. Change the pair and the rows update.</p>
+    <div class="toolbar"><div class="pairs" id="pairs" role="group" aria-label="Context pair"></div></div>
+    <div class="card">
+      <h3 id="pair-title">D_graph vs A_raw <small>7 models · 12 paired cases each</small></h3>
+      <div class="svgwrap"><svg id="pair-svg" width="100%" height="330" role="img" aria-label="Paired differences by model"></svg></div>
+      <div class="detail" id="pair-note"></div>
+    </div>
+  </section>
+
+  <section class="panel" id="panel-repeat">
+    <h2>Same inputs, three runs</h2>
+    <p class="note">Every cell ran each case three times at temperature 0. The bars show the share of repeated answers that differed. Switch between the model view and the ten least stable cells.</p>
+    <div class="toolbar">
+      <div class="seg" role="group" aria-label="Reliability view">
+        <button id="r-model" aria-pressed="true">By model</button>
+        <button id="r-cell" aria-pressed="false">Least stable cells</button>
+      </div>
+    </div>
+    <div class="card"><div class="bars" id="bars"></div>
+      <div class="legend" style="padding:0 14px 12px"><span><i style="background:var(--s1)"></i>share of case-repeats that differed</span><span>local qwen: 0.0%</span></div>
+    </div>
+  </section>
+
+  <section class="panel" id="panel-reason">
+    <h2>Reasoning and combinations</h2>
+    <p class="note">The reasoning procedure and the combination of model, representation and procedure. The topology table is confounded by design: each topology ran on the model and context the fractional design assigned, so read it as a mechanism signal, not a ranking. The combination lab isolates one model and one representation and lists what was measured there.</p>
+    <div class="grid2">
+      <div class="card">
+        <h3>Topology leaderboard <small>full matrix · 38 cells</small></h3>
+        <div class="bars" id="topo-bars"></div>
+        <div class="detail" id="topo-note">Click a topology to see which models and representations it ran on.</div>
+      </div>
+      <div class="card">
+        <h3>Coverage <small>which cells each topology used</small></h3>
+        <div class="tablewrap" style="padding-top:8px"><table class="data"><thead><tr><th>Topology</th><th>Models</th><th>Contexts</th><th>Cells</th></tr></thead><tbody id="topo-coverage"></tbody></table></div>
+      </div>
+    </div>
+    <h2 style="margin-top:26px">Combination lab</h2>
+    <p class="note">Pick a model and a representation. The table lists every reasoning procedure measured on that exact pair, with accuracy, cost per correct answer and p95 latency. The grid below shows the best measured procedure per model × representation; click a cell to load it.</p>
+    <div class="toolbar">
+      <select id="combo-model" aria-label="Combination model"></select>
+      <select id="combo-context" aria-label="Combination representation"></select>
+      <select id="combo-sort" aria-label="Sort combinations">
+        <option value="acc">Most correct</option>
+        <option value="cost">Cheapest per correct</option>
+        <option value="speed">Fastest p95</option>
+      </select>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h3>Best procedure per model × representation <small>12/12 cells marked</small></h3>
+        <div class="matrix" id="combo-matrix"></div>
+      </div>
+      <div class="card">
+        <h3 id="combo-title">Measured procedures <small id="combo-sub"></small></h3>
+        <div class="tablewrap" style="padding-top:8px"><table class="data"><thead><tr><th>Procedure</th><th>Correct</th><th>USD / correct</th><th>p95</th></tr></thead><tbody id="combo-rows"></tbody></table></div>
+        <div class="detail" id="combo-note"></div>
+      </div>
+    </div>
+    <h2 style="margin-top:26px">Leaderboard</h2>
+    <p class="note">Measured combinations across the whole matrix, ranked by the chosen objective. Ties at 12/12 and $0.000 are reported as ties: no single winner is claimed.</p>
+    <div class="toolbar">
+      <div class="seg" role="group" aria-label="Leaderboard objective">
+        <button id="lb-acc" aria-pressed="true">Most correct</button>
+        <button id="lb-cost" aria-pressed="false">Cheapest</button>
+        <button id="lb-speed" aria-pressed="false">Fastest</button>
+      </div>
+    </div>
+    <div class="card"><div class="tablewrap" style="padding-top:8px"><table class="data"><thead><tr><th>#</th><th>Model</th><th>Representation</th><th>Procedure</th><th>Correct</th><th>USD / correct</th><th>p95</th></tr></thead><tbody id="leaderboard"></tbody></table></div></div>
+  </section>
+
+  <section class="panel" id="panel-cost">
+    <h2>Cost and speed of a perfect cell</h2>
+    <p class="note">Each point is a cell that scored 12 of 12. Further left is faster at p95; lower is cheaper per correct answer. Local inference sits at $0 marginal compute, not total cost of ownership. Hover a point; use the chips to isolate a group.</p>
+    <div class="toolbar" id="group-filter"></div>
+    <div class="card">
+      <div class="svgwrap"><svg id="scatter" width="100%" height="400" role="img" aria-label="Cost per correct answer against p95 latency"></svg></div>
+      <div class="legend" id="scatter-legend"></div>
+    </div>
+  </section>
+
+  <section class="panel" id="panel-claims">
+    <h2>Claims and what they rest on</h2>
+    <p class="note">Each claim carries one label. VERIFIED FACT is measured in the artifacts; HYPOTHESIS is plausible and unconfirmed; UNKNOWN is not measured. The full audit expands every row.</p>
+    <div class="claims" id="claims"></div>
+    <h2 style="margin-top:28px">Controls and what they do not settle</h2>
+    <div class="grid2">
+      <div class="card"><h3>Placebo <small>four representations</small></h3>
+        <div class="tablewrap" style="padding-top:8px"><table class="data"><thead><tr><th>Run</th><th>Correct</th></tr></thead><tbody id="placebo"></tbody></table></div>
+      </div>
+      <div class="card"><h3>Ablation <small>one model</small></h3>
+        <div class="tablewrap" style="padding-top:8px"><table class="data"><thead><tr><th>Run</th><th>Correct</th></tr></thead><tbody id="ablation"></tbody></table></div>
+        <div class="detail">The arms change representation and rules together, so the rules are not isolated.</div>
+      </div>
+    </div>
+    <h2 style="margin-top:28px">What this does not show</h2>
+    <div class="card" style="padding:14px 16px"><ul class="limits">
+      <li>That any representation, model or reasoning procedure is better in general: no pair is significant and every pair is underpowered.</li>
+      <li>That the graph representation wins: the paired intervals cross zero.</li>
+      <li>That the flipped-key rescore says anything about quality: it is a negative control.</li>
+      <li>That the answer key is correct: provisional, model-generated, unsigned, no loss matrix.</li>
+      <li>That the strongest model needs context engineering: 100% in every measured cell.</li>
+      <li>That answers are stable: 24.9% of repeated answers differ at temperature 0.</li>
+      <li>That local inference is free, or that the result transfers. ROI is UNKNOWN.</li>
+    </ul></div>
+    <div class="ask" style="margin-top:22px">
+      <div>
+        <b style="font-size:1.02rem">Approve the 200-case study only if all four hold</b>
+        <ol class="cond">
+          <li>a named domain expert signs the gold key and the loss matrix;</li>
+          <li>sample size and power are pre-registered, with the multiplicity policy;</li>
+          <li>the bed is hardened: more than 50% of cells are at 12 of 12 today;</li>
+          <li>a decision owner is named and accepts that every key-derived number is provisional.</li>
+        </ol>
+      </div>
+      <div class="pill">DIRECTION, NOT DECISION</div>
+    </div>
+  </section>
+
+  <footer><span>results/summary.json · commit e4601aa · fingerprint 387d7f73</span><span>Companion: technical audit and executive brief</span></footer>
+</div>
+<div class="tip" id="tip" role="status"></div>
+<script>
+const DATA = {"meta":{"cases":12,"cells":66,"models":7,"cost":38.0413,"repeats":3},"runs":[{"m":"glm-5-3","g":"curvebend","c":"A_raw","t":"reflexion","ph":"full","k":12,"n":12,"dr":0.8333,"cost":0.3556,"p95":182483,"reps":3,"rc":12,"ic":3,"lo":0.758,"hi":1.0},{"m":"glm-5-3","g":"curvebend","c":"A_raw","t":"single_call","ph":"full","k":12,"n":12,"dr":0.9167,"cost":0.0966,"p95":54922,"reps":3,"rc":12,"ic":5,"lo":0.758,"hi":1.0},{"m":"glm-5-3","g":"curvebend","c":"B_curated","t":"verifier","ph":"full","k":12,"n":12,"dr":1.0,"cost":0.0882,"p95":26243,"reps":3,"rc":12,"ic":8,"lo":0.758,"hi":1.0},{"m":"glm-5-3","g":"curvebend","c":"C_wiki","t":"react","ph":"full","k":12,"n":12,"dr":1.0,"cost":0.0603,"p95":36163,"reps":3,"rc":12,"ic":12,"lo":0.758,"hi":1.0},{"m":"glm-5-3","g":"curvebend","c":"C_wiki","t":"state_machine","ph":"full","k":12,"n":12,"dr":0.9167,"cost":0.2285,"p95":180846,"reps":3,"rc":12,"ic":9,"lo":0.758,"hi":1.0},{"m":"glm-5-3","g":"curvebend","c":"D_graph","t":"reflexion","ph":"full","k":12,"n":12,"dr":1.0,"cost":0.0902,"p95":25436,"reps":3,"rc":12,"ic":8,"lo":0.758,"hi":1.0},{"m":"granite-5.0-230b","g":"curvebend","c":"A_raw","t":"supervisor","ph":"full","k":4,"n":12,"dr":0.25,"cost":0.5328,"p95":29431,"reps":3,"rc":12,"ic":12,"lo":0.138,"hi":0.609},{"m":"granite-5.0-230b","g":"curvebend","c":"B_curated","t":"react","ph":"full","k":6,"n":12,"dr":0.5,"cost":0.1339,"p95":14636,"reps":3,"rc":12,"ic":10,"lo":0.254,"hi":0.746},{"m":"granite-5.0-230b","g":"curvebend","c":"B_curated","t":"state_machine","ph":"full","k":11,"n":12,"dr":0.6667,"cost":0.1918,"p95":41411,"reps":3,"rc":12,"ic":9,"lo":0.646,"hi":0.985},{"m":"granite-5.0-230b","g":"curvebend","c":"C_wiki","t":"fixed_pipeline","ph":"full","k":12,"n":12,"dr":1.0,"cost":0.0885,"p95":14914,"reps":3,"rc":12,"ic":12,"lo":0.758,"hi":1.0},{"m":"granite-5.0-230b","g":"curvebend","c":"D_graph","t":"supervisor","ph":"full","k":4,"n":12,"dr":0.3333,"cost":0.5784,"p95":46848,"reps":3,"rc":12,"ic":10,"lo":0.138,"hi":0.609},{"m":"deepseek-v4.1","g":"curvebend","c":"A_raw","t":"plan_execute","ph":"full","k":10,"n":12,"dr":0.8333,"cost":0.12,"p95":31647,"reps":3,"rc":12,"ic":1,"lo":0.552,"hi":0.953},{"m":"deepseek-v4.1","g":"curvebend","c":"B_curated","t":"single_call","ph":"full","k":12,"n":12,"dr":1.0,"cost":0.0154,"p95":6267,"reps":3,"rc":12,"ic":9,"lo":0.758,"hi":1.0},{"m":"deepseek-v4.1","g":"curvebend","c":"B_curated","t":"tree_of_thoughts","ph":"full","k":12,"n":12,"dr":1.0,"cost":0.256,"p95":56185,"reps":3,"rc":12,"ic":6,"lo":0.758,"hi":1.0},{"m":"deepseek-v4.1","g":"curvebend","c":"C_wiki","t":"verifier","ph":"full","k":12,"n":12,"dr":1.0,"cost":0.0403,"p95":7268,"reps":3,"rc":12,"ic":7,"lo":0.758,"hi":1.0},{"m":"deepseek-v4.1","g":"curvebend","c":"D_graph","t":"plan_execute","ph":"full","k":12,"n":12,"dr":1.0,"cost":0.047,"p95":5512,"reps":3,"rc":12,"ic":4,"lo":0.758,"hi":1.0},{"m":"granite4.1-8b","g":"local","c":"A_raw","t":"single_call","ph":"full","k":9,"n":12,"dr":0.75,"cost":0.0,"p95":6840,"reps":3,"rc":12,"ic":11,"lo":0.468,"hi":0.911},{"m":"granite4.1-8b","g":"local","c":"A_raw","t":"tree_of_thoughts","ph":"full","k":9,"n":12,"dr":0.6667,"cost":0.0,"p95":59813,"reps":3,"rc":12,"ic":10,"lo":0.468,"hi":0.911},{"m":"granite4.1-8b","g":"local","c":"B_curated","t":"fixed_pipeline","ph":"full","k":10,"n":12,"dr":0.75,"cost":0.0,"p95":12215,"reps":3,"rc":12,"ic":12,"lo":0.552,"hi":0.953},{"m":"granite4.1-8b","g":"local","c":"C_wiki","t":"plan_execute","ph":"full","k":11,"n":12,"dr":0.9167,"cost":0.0,"p95":4832,"reps":3,"rc":12,"ic":12,"lo":0.646,"hi":0.985},{"m":"granite4.1-8b","g":"local","c":"D_graph","t":"single_call","ph":"full","k":12,"n":12,"dr":1.0,"cost":0.0,"p95":10375,"reps":3,"rc":12,"ic":10,"lo":0.758,"hi":1.0},{"m":"granite4.1-8b","g":"local","c":"D_graph","t":"tree_of_thoughts","ph":"full","k":11,"n":12,"dr":0.8333,"cost":0.0,"p95":72977,"reps":3,"rc":12,"ic":12,"lo":0.646,"hi":0.985},{"m":"qwen2.5-14b","g":"local","c":"A_raw","t":"verifier","ph":"full","k":9,"n":12,"dr":0.5,"cost":0.0,"p95":11601,"reps":3,"rc":12,"ic":12,"lo":0.468,"hi":0.911},{"m":"qwen2.5-14b","g":"local","c":"B_curated","t":"plan_execute","ph":"full","k":11,"n":12,"dr":0.8333,"cost":0.0,"p95":4854,"reps":3,"rc":12,"ic":12,"lo":0.646,"hi":0.985},{"m":"qwen2.5-14b","g":"local","c":"C_wiki","t":"reflexion","ph":"full","k":12,"n":12,"dr":0.9167,"cost":0.0,"p95":3005,"reps":3,"rc":12,"ic":12,"lo":0.758,"hi":1.0},{"m":"qwen2.5-14b","g":"local","c":"C_wiki","t":"single_call","ph":"full","k":12,"n":12,"dr":0.9167,"cost":0.0,"p95":1724,"reps":3,"rc":12,"ic":12,"lo":0.758,"hi":1.0},{"m":"qwen2.5-14b","g":"local","c":"D_graph","t":"verifier","ph":"full","k":12,"n":12,"dr":1.0,"cost":0.0,"p95":4515,"reps":3,"rc":12,"ic":12,"lo":0.758,"hi":1.0},{"m":"llama-3.3-70b","g":"watsonx","c":"A_raw","t":"react","ph":"full","k":5,"n":12,"dr":0.25,"cost":0.0701,"p95":8761,"reps":3,"rc":12,"ic":0,"lo":0.193,"hi":0.68},{"m":"llama-3.3-70b","g":"watsonx","c":"A_raw","t":"state_machine","ph":"full","k":12,"n":12,"dr":0.9167,"cost":0.0327,"p95":9528,"reps":3,"rc":12,"ic":10,"lo":0.758,"hi":1.0},{"m":"llama-3.3-70b","g":"watsonx","c":"B_curated","t":"reflexion","ph":"full","k":12,"n":12,"dr":1.0,"cost":0.0274,"p95":12008,"reps":3,"rc":12,"ic":5,"lo":0.758,"hi":1.0},{"m":"llama-3.3-70b","g":"watsonx","c":"C_wiki","t":"supervisor","ph":"full","k":7,"n":12,"dr":0.4167,"cost":0.0742,"p95":12932,"reps":3,"rc":12,"ic":4,"lo":0.32,"hi":0.807},{"m":"llama-3.3-70b","g":"watsonx","c":"D_graph","t":"react","ph":"full","k":12,"n":12,"dr":0.9167,"cost":0.0318,"p95":7659,"reps":3,"rc":12,"ic":0,"lo":0.758,"hi":1.0},{"m":"llama-3.3-70b","g":"watsonx","c":"D_graph","t":"state_machine","ph":"full","k":12,"n":12,"dr":1.0,"cost":0.0514,"p95":6225,"reps":3,"rc":12,"ic":12,"lo":0.758,"hi":1.0},{"m":"mistral-3.1-24b","g":"watsonx","c":"A_raw","t":"fixed_pipeline","ph":"full","k":10,"n":12,"dr":0.75,"cost":0.0333,"p95":7974,"reps":3,"rc":12,"ic":3,"lo":0.552,"hi":0.953},{"m":"mistral-3.1-24b","g":"watsonx","c":"B_curated","t":"supervisor","ph":"full","k":5,"n":12,"dr":0.3333,"cost":0.1039,"p95":7442,"reps":3,"rc":12,"ic":3,"lo":0.193,"hi":0.68},{"m":"mistral-3.1-24b","g":"watsonx","c":"C_wiki","t":"single_call","ph":"full","k":12,"n":12,"dr":1.0,"cost":0.0104,"p95":2374,"reps":3,"rc":12,"ic":9,"lo":0.758,"hi":1.0},{"m":"mistral-3.1-24b","g":"watsonx","c":"C_wiki","t":"tree_of_thoughts","ph":"full","k":10,"n":12,"dr":0.8333,"cost":0.1828,"p95":28009,"reps":3,"rc":12,"ic":5,"lo":0.552,"hi":0.953},{"m":"mistral-3.1-24b","g":"watsonx","c":"D_graph","t":"fixed_pipeline","ph":"full","k":12,"n":12,"dr":1.0,"cost":0.0381,"p95":6373,"reps":3,"rc":12,"ic":7,"lo":0.758,"hi":1.0},{"m":"glm-5-3","g":"curvebend","c":"A_raw","t":"single_call","ph":"ws2","k":12,"n":12,"dr":0.9167,"cost":0.1123,"p95":103732,"reps":3,"rc":12,"ic":7,"lo":0.758,"hi":1.0},{"m":"glm-5-3","g":"curvebend","c":"B_curated","t":"single_call","ph":"ws2","k":12,"n":12,"dr":1.0,"cost":0.0243,"p95":8215,"reps":3,"rc":12,"ic":10,"lo":0.758,"hi":1.0},{"m":"glm-5-3","g":"curvebend","c":"C_wiki","t":"single_call","ph":"ws2","k":12,"n":12,"dr":1.0,"cost":0.0218,"p95":7483,"reps":3,"rc":12,"ic":10,"lo":0.758,"hi":1.0},{"m":"glm-5-3","g":"curvebend","c":"D_graph","t":"single_call","ph":"ws2","k":12,"n":12,"dr":1.0,"cost":0.0298,"p95":7145,"reps":3,"rc":12,"ic":12,"lo":0.758,"hi":1.0},{"m":"granite-5.0-230b","g":"curvebend","c":"A_raw","t":"single_call","ph":"ws2","k":9,"n":12,"dr":0.6667,"cost":0.1109,"p95":23851,"reps":3,"rc":12,"ic":8,"lo":0.468,"hi":0.911},{"m":"granite-5.0-230b","g":"curvebend","c":"B_curated","t":"single_call","ph":"ws2","k":9,"n":12,"dr":0.75,"cost":0.0836,"p95":19623,"reps":3,"rc":12,"ic":10,"lo":0.468,"hi":0.911},{"m":"granite-5.0-230b","g":"curvebend","c":"C_wiki","t":"single_call","ph":"ws2","k":12,"n":12,"dr":1.0,"cost":0.0419,"p95":9025,"reps":3,"rc":12,"ic":11,"lo":0.758,"hi":1.0},{"m":"granite-5.0-230b","g":"curvebend","c":"D_graph","t":"single_call","ph":"ws2","k":12,"n":12,"dr":1.0,"cost":0.0397,"p95":13898,"reps":3,"rc":12,"ic":12,"lo":0.758,"hi":1.0},{"m":"deepseek-v4.1","g":"curvebend","c":"A_raw","t":"single_call","ph":"ws2","k":12,"n":12,"dr":0.9167,"cost":0.0386,"p95":32774,"reps":3,"rc":12,"ic":10,"lo":0.758,"hi":1.0},{"m":"deepseek-v4.1","g":"curvebend","c":"B_curated","t":"single_call","ph":"ws2","k":12,"n":12,"dr":1.0,"cost":0.0168,"p95":4592,"reps":3,"rc":12,"ic":12,"lo":0.758,"hi":1.0},{"m":"deepseek-v4.1","g":"curvebend","c":"C_wiki","t":"single_call","ph":"ws2","k":12,"n":12,"dr":1.0,"cost":0.0143,"p95":2328,"reps":3,"rc":12,"ic":11,"lo":0.758,"hi":1.0},{"m":"deepseek-v4.1","g":"curvebend","c":"D_graph","t":"single_call","ph":"ws2","k":12,"n":12,"dr":1.0,"cost":0.0199,"p95":1855,"reps":3,"rc":12,"ic":4,"lo":0.758,"hi":1.0},{"m":"granite4.1-8b","g":"local","c":"A_raw","t":"single_call","ph":"ws2","k":9,"n":12,"dr":0.75,"cost":0.0,"p95":6386,"reps":3,"rc":12,"ic":11,"lo":0.468,"hi":0.911},{"m":"granite4.1-8b","g":"local","c":"B_curated","t":"single_call","ph":"ws2","k":10,"n":12,"dr":0.75,"cost":0.0,"p95":11456,"reps":3,"rc":12,"ic":10,"lo":0.552,"hi":0.953},{"m":"granite4.1-8b","g":"local","c":"C_wiki","t":"single_call","ph":"ws2","k":10,"n":12,"dr":0.6667,"cost":0.0,"p95":10942,"reps":3,"rc":12,"ic":11,"lo":0.552,"hi":0.953},{"m":"granite4.1-8b","g":"local","c":"D_graph","t":"single_call","ph":"ws2","k":12,"n":12,"dr":1.0,"cost":0.0,"p95":10544,"reps":3,"rc":12,"ic":10,"lo":0.758,"hi":1.0},{"m":"qwen2.5-14b","g":"local","c":"A_raw","t":"single_call","ph":"ws2","k":9,"n":12,"dr":0.5,"cost":0.0,"p95":3920,"reps":3,"rc":12,"ic":12,"lo":0.468,"hi":0.911},{"m":"qwen2.5-14b","g":"local","c":"B_curated","t":"single_call","ph":"ws2","k":11,"n":12,"dr":0.9167,"cost":0.0,"p95":1789,"reps":3,"rc":12,"ic":12,"lo":0.646,"hi":0.985},{"m":"qwen2.5-14b","g":"local","c":"C_wiki","t":"single_call","ph":"ws2","k":12,"n":12,"dr":0.9167,"cost":0.0,"p95":1959,"reps":3,"rc":12,"ic":12,"lo":0.758,"hi":1.0},{"m":"qwen2.5-14b","g":"local","c":"D_graph","t":"single_call","ph":"ws2","k":12,"n":12,"dr":1.0,"cost":0.0,"p95":3421,"reps":3,"rc":12,"ic":12,"lo":0.758,"hi":1.0},{"m":"llama-3.3-70b","g":"watsonx","c":"A_raw","t":"single_call","ph":"ws2","k":11,"n":12,"dr":0.8333,"cost":0.0097,"p95":4439,"reps":3,"rc":12,"ic":12,"lo":0.646,"hi":0.985},{"m":"llama-3.3-70b","g":"watsonx","c":"B_curated","t":"single_call","ph":"ws2","k":12,"n":12,"dr":1.0,"cost":0.0133,"p95":6393,"reps":3,"rc":12,"ic":8,"lo":0.758,"hi":1.0},{"m":"llama-3.3-70b","g":"watsonx","c":"C_wiki","t":"single_call","ph":"ws2","k":12,"n":12,"dr":1.0,"cost":0.0104,"p95":2107,"reps":3,"rc":12,"ic":12,"lo":0.758,"hi":1.0},{"m":"llama-3.3-70b","g":"watsonx","c":"D_graph","t":"single_call","ph":"ws2","k":12,"n":12,"dr":1.0,"cost":0.0173,"p95":2137,"reps":3,"rc":12,"ic":12,"lo":0.758,"hi":1.0},{"m":"mistral-3.1-24b","g":"watsonx","c":"A_raw","t":"single_call","ph":"ws2","k":11,"n":12,"dr":0.75,"cost":0.0095,"p95":2604,"reps":3,"rc":12,"ic":8,"lo":0.646,"hi":0.985},{"m":"mistral-3.1-24b","g":"watsonx","c":"B_curated","t":"single_call","ph":"ws2","k":11,"n":12,"dr":0.9167,"cost":0.0115,"p95":2343,"reps":3,"rc":12,"ic":8,"lo":0.646,"hi":0.985},{"m":"mistral-3.1-24b","g":"watsonx","c":"C_wiki","t":"single_call","ph":"ws2","k":11,"n":12,"dr":0.9167,"cost":0.0113,"p95":1882,"reps":3,"rc":12,"ic":9,"lo":0.646,"hi":0.985},{"m":"mistral-3.1-24b","g":"watsonx","c":"D_graph","t":"single_call","ph":"ws2","k":12,"n":12,"dr":1.0,"cost":0.0179,"p95":1778,"reps":3,"rc":12,"ic":9,"lo":0.758,"hi":1.0}],"mcnemar":[{"m":"glm-5-3","a":"A_raw","b":"B_curated","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"glm-5-3","a":"A_raw","b":"C_wiki","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"glm-5-3","a":"A_raw","b":"D_graph","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"glm-5-3","a":"B_curated","b":"C_wiki","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"glm-5-3","a":"B_curated","b":"D_graph","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"glm-5-3","a":"C_wiki","b":"D_graph","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"granite-5.0-230b","a":"A_raw","b":"B_curated","d":0.0,"lo":-0.325,"hi":0.325,"p":1.0,"ca":1,"cb":1,"n":12},{"m":"granite-5.0-230b","a":"A_raw","b":"C_wiki","d":-0.25,"lo":-0.5323,"hi":0.0411,"p":0.25,"ca":0,"cb":3,"n":12},{"m":"granite-5.0-230b","a":"A_raw","b":"D_graph","d":-0.25,"lo":-0.5323,"hi":0.0411,"p":0.25,"ca":0,"cb":3,"n":12},{"m":"granite-5.0-230b","a":"B_curated","b":"C_wiki","d":-0.25,"lo":-0.5323,"hi":0.0411,"p":0.25,"ca":0,"cb":3,"n":12},{"m":"granite-5.0-230b","a":"B_curated","b":"D_graph","d":-0.25,"lo":-0.5323,"hi":0.0411,"p":0.25,"ca":0,"cb":3,"n":12},{"m":"granite-5.0-230b","a":"C_wiki","b":"D_graph","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"deepseek-v4.1","a":"A_raw","b":"B_curated","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"deepseek-v4.1","a":"A_raw","b":"C_wiki","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"deepseek-v4.1","a":"A_raw","b":"D_graph","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"deepseek-v4.1","a":"B_curated","b":"C_wiki","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"deepseek-v4.1","a":"B_curated","b":"D_graph","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"deepseek-v4.1","a":"C_wiki","b":"D_graph","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"granite4.1-8b","a":"A_raw","b":"B_curated","d":-0.0833,"lo":-0.39,"hi":0.2409,"p":1.0,"ca":1,"cb":2,"n":12},{"m":"granite4.1-8b","a":"A_raw","b":"C_wiki","d":-0.0833,"lo":-0.39,"hi":0.2409,"p":1.0,"ca":2,"cb":3,"n":12},{"m":"granite4.1-8b","a":"A_raw","b":"D_graph","d":-0.25,"lo":-0.5323,"hi":0.0411,"p":0.25,"ca":0,"cb":3,"n":12},{"m":"granite4.1-8b","a":"B_curated","b":"C_wiki","d":0.0,"lo":-0.3058,"hi":0.3058,"p":1.0,"ca":1,"cb":1,"n":12},{"m":"granite4.1-8b","a":"B_curated","b":"D_graph","d":-0.1667,"lo":-0.448,"hi":0.1038,"p":0.5,"ca":0,"cb":2,"n":12},{"m":"granite4.1-8b","a":"C_wiki","b":"D_graph","d":-0.1667,"lo":-0.448,"hi":0.1038,"p":0.5,"ca":0,"cb":2,"n":12},{"m":"qwen2.5-14b","a":"A_raw","b":"B_curated","d":-0.1667,"lo":-0.4572,"hi":0.1482,"p":0.5,"ca":0,"cb":2,"n":12},{"m":"qwen2.5-14b","a":"A_raw","b":"C_wiki","d":-0.25,"lo":-0.5323,"hi":0.0411,"p":0.25,"ca":0,"cb":3,"n":12},{"m":"qwen2.5-14b","a":"A_raw","b":"D_graph","d":-0.25,"lo":-0.5323,"hi":0.0411,"p":0.25,"ca":0,"cb":3,"n":12},{"m":"qwen2.5-14b","a":"B_curated","b":"C_wiki","d":-0.0833,"lo":-0.3539,"hi":0.1686,"p":1.0,"ca":0,"cb":1,"n":12},{"m":"qwen2.5-14b","a":"B_curated","b":"D_graph","d":-0.0833,"lo":-0.3539,"hi":0.1686,"p":1.0,"ca":0,"cb":1,"n":12},{"m":"qwen2.5-14b","a":"C_wiki","b":"D_graph","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"llama-3.3-70b","a":"A_raw","b":"B_curated","d":-0.0833,"lo":-0.3539,"hi":0.1686,"p":1.0,"ca":0,"cb":1,"n":12},{"m":"llama-3.3-70b","a":"A_raw","b":"C_wiki","d":-0.0833,"lo":-0.3539,"hi":0.1686,"p":1.0,"ca":0,"cb":1,"n":12},{"m":"llama-3.3-70b","a":"A_raw","b":"D_graph","d":-0.0833,"lo":-0.3539,"hi":0.1686,"p":1.0,"ca":0,"cb":1,"n":12},{"m":"llama-3.3-70b","a":"B_curated","b":"C_wiki","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"llama-3.3-70b","a":"B_curated","b":"D_graph","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"llama-3.3-70b","a":"C_wiki","b":"D_graph","d":0.0,"lo":-0.2425,"hi":0.2425,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"mistral-3.1-24b","a":"A_raw","b":"B_curated","d":0.0,"lo":-0.2791,"hi":0.2791,"p":1.0,"ca":1,"cb":1,"n":12},{"m":"mistral-3.1-24b","a":"A_raw","b":"C_wiki","d":0.0,"lo":-0.2791,"hi":0.2791,"p":1.0,"ca":0,"cb":0,"n":12},{"m":"mistral-3.1-24b","a":"A_raw","b":"D_graph","d":-0.0833,"lo":-0.3539,"hi":0.1686,"p":1.0,"ca":0,"cb":1,"n":12},{"m":"mistral-3.1-24b","a":"B_curated","b":"C_wiki","d":0.0,"lo":-0.2791,"hi":0.2791,"p":1.0,"ca":1,"cb":1,"n":12},{"m":"mistral-3.1-24b","a":"B_curated","b":"D_graph","d":-0.0833,"lo":-0.3539,"hi":0.1686,"p":1.0,"ca":0,"cb":1,"n":12},{"m":"mistral-3.1-24b","a":"C_wiki","b":"D_graph","d":-0.0833,"lo":-0.3539,"hi":0.1686,"p":1.0,"ca":0,"cb":1,"n":12}],"baselines":[{"name":"always_intervene_with_protection_treatment","k":3,"n":12,"circ":false},{"name":"always_do_nothing","k":5,"n":12,"circ":false},{"name":"always_escalate_to_human","k":4,"n":12,"circ":false},{"name":"rules_engine","k":12,"n":12,"circ":true}],"placebo":[{"c":"A_raw_placebo","k":7,"n":12},{"c":"B_curated_placebo","k":7,"n":12},{"c":"C_wiki_placebo","k":7,"n":12},{"c":"D_graph_placebo","k":7,"n":12}],"ablation":[{"c":"B_curated_with_rules","k":12,"n":12},{"c":"D_graph_no_rules","k":12,"n":12}]};
+const MODELS = [...new Set(DATA.runs.map(r=>r.m))];
+const CT = ["A_raw","B_curated","C_wiki","D_graph"];
+const CL = {A_raw:"A · raw",B_curated:"B · curated",C_wiki:"C · wiki",D_graph:"D · graph"};
+const GC = {local:"var(--s3)",curvebend:"var(--s1)",watsonx:"var(--s2)"};
+const GN = {local:"local",curvebend:"CurveBend",watsonx:"watsonx"};
+const pct = v => (v*100).toFixed(1)+"%";
+const TP = {single_call:["SC","single call"],react:["RX","ReAct loop"],plan_execute:["PE","plan & execute"],supervisor:["SV","supervisor"],verifier:["VF","verifier"],fixed_pipeline:["FP","fixed pipeline"],reflexion:["RF","reflexion"],tree_of_thoughts:["TT","tree of thoughts"],state_machine:["SM","state machine"]};
+let combo={m:MODELS[0],c:"D_graph"}, lb="acc", topoPick=null;
+let metric="correct", modelFilter="all", pair={a:"A_raw",b:"D_graph"}, relMode="model", groups={local:true,curvebend:true,watsonx:true}, selected=null;
+
+document.getElementById("k-cells").textContent=DATA.meta.cells;
+document.getElementById("k-cases").textContent=DATA.meta.cases;
+document.getElementById("k-models").textContent=DATA.meta.models;
+document.getElementById("k-cost").textContent="$"+DATA.meta.cost.toFixed(2);
+
+document.querySelectorAll("nav.tabs button").forEach(btn=>btn.addEventListener("click",()=>showTab(btn.dataset.tab)));
+function showTab(id){
+  document.querySelectorAll("nav.tabs button").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.tab===id)));
+  document.querySelectorAll(".panel").forEach(p=>p.classList.toggle("on",p.id==="panel-"+id));
+  if(id==="pairs")drawPairs();
+  if(id==="cost")drawScatter();
+  if(id==="reason"){drawTopo();drawCombo();drawLeaderboard();}
+  const nav=document.querySelector("nav.tabs");
+  window.scrollTo({top:nav.offsetTop-8,behavior:"smooth"});
+}
+const f=document.getElementById("model-filter");
+f.innerHTML='<option value="all">All models</option>'+MODELS.map(m=>`<option>${m}</option>`).join("");
+f.addEventListener("change",e=>{modelFilter=e.target.value;drawHeat();});
+
+const ws2=()=>DATA.runs.filter(r=>r.ph==="ws2");
+const val=r=>metric==="correct"?r.k/r.n:r.dr;
+function bucket(v){return v>=0.999?4:v>=0.9?3:v>=0.8?2:v>=0.7?1:0;}
+function drawHeat(){
+  const rows=MODELS.filter(m=>modelFilter==="all"||m===modelFilter);
+  const best={};CT.forEach(c=>{let mx=-1;rows.forEach(m=>{const r=DATA.runs.find(x=>x.ph==="ws2"&&x.m===m&&x.c===c);if(r&&val(r)>mx){mx=val(r);best[c]=m;}});});
+  const h=document.getElementById("heat");
+  h.innerHTML='<div></div>'+CT.map(c=>`<div class="hd">${CL[c]}</div>`).join("");
+  rows.forEach(m=>{
+    h.insertAdjacentHTML("beforeend",`<div class="m" title="${m}">${m}</div>`);
+    CT.forEach(c=>{
+      const r=DATA.runs.find(x=>x.ph==="ws2"&&x.m===m&&x.c===c);
+      if(!r){h.insertAdjacentHTML("beforeend",'<div class="cell" style="border:1px dashed var(--line);cursor:default">—</div>');return;}
+      const v=val(r), cls="q"+bucket(v), dot=best[c]===m?'<span class="rowdot" title="best in column"></span>':'';
+      h.insertAdjacentHTML("beforeend",`<div class="cell ${cls}${selected&&selected.m===m&&selected.c===c?' sel':''}" role="gridcell" tabindex="0" data-m="${m}" data-c="${c}">${pct(v)}<small>${r.k}/${r.n}</small>${dot}</div>`);
+    });
+  });
+  h.querySelectorAll(".cell[data-m]").forEach(el=>{
+    const go=()=>{selected={m:el.dataset.m,c:el.dataset.c};drawHeat();detail();};
+    el.addEventListener("click",go);
+    el.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();go();}});
+  });
+  document.getElementById("metric-caption").textContent=metric==="correct"?"correct decision":"decision + rule";
+  legend();
+  table(rows);
+  detail();
+}
+function legend(){
+  document.getElementById("heat-legend").innerHTML=
+    ["< 70%","70–80%","80–90%","90–99%","100%"].map((t,i)=>`<span><i class="q${i}" style="background:var(--q${i})"></i>${t}</span>`).join("")
+    +'<span style="margin-left:auto"><span class="rowdot" style="position:static;display:inline-block;vertical-align:-1px"></span> best in column</span>';
+}
+function table(rows){
+  document.getElementById("heat-table").innerHTML='<div class="tablewrap"><table class="data"><thead><tr><th>Model</th>'+CT.map(c=>`<th>${CL[c]}</th>`).join("")+'</tr></thead><tbody>'+
+    rows.map(m=>`<tr><td>${m}</td>`+CT.map(c=>{const r=DATA.runs.find(x=>x.ph==="ws2"&&x.m===m&&x.c===c);return `<td>${r?pct(val(r)):"—"}</td>`;}).join("")+'</tr>').join("")+'</tbody></table></div>';
+}
+function detail(){
+  const box=document.getElementById("cell-detail");
+  if(!selected){box.innerHTML="Select a cell in the heatmap.";return;}
+  const r=DATA.runs.find(x=>x.ph==="ws2"&&x.m===selected.m&&x.c===selected.c);
+  if(!r){box.textContent="Not measured.";return;}
+  const v=val(r), agree=r.rc?`${r.ic}/${r.rc} case-repeats identical`:"not repeated";
+  box.innerHTML=`<b>${r.m} · ${CL[r.c]}</b><br>${r.k}/${r.n} correct (${pct(v)}), Wilson 95% interval ${pct(r.lo)}–${pct(r.hi)}. Decision+rule ${pct(r.dr)}. Cost ${r.cost===0?"$0 marginal":"$"+r.cost.toFixed(3)+" per correct"}. p95 ${r.p95.toLocaleString()} ms. ${agree}.`;
+}
+document.getElementById("m-correct").addEventListener("click",()=>setMetric("correct"));
+document.getElementById("m-rule").addEventListener("click",()=>setMetric("rule"));
+function setMetric(m){metric=m;document.getElementById("m-correct").setAttribute("aria-pressed",String(m==="correct"));document.getElementById("m-rule").setAttribute("aria-pressed",String(m==="rule"));drawHeat();}
+document.getElementById("v-heat").addEventListener("click",()=>setView(true));
+document.getElementById("v-table").addEventListener("click",()=>setView(false));
+function setView(heat){document.getElementById("v-heat").setAttribute("aria-pressed",String(heat));document.getElementById("v-table").setAttribute("aria-pressed",String(!heat));document.getElementById("heat").hidden=!heat;document.getElementById("heat-table").hidden=heat;}
+
+const PAIRS=[["A_raw","B_curated"],["A_raw","C_wiki"],["A_raw","D_graph"],["B_curated","C_wiki"],["B_curated","D_graph"],["C_wiki","D_graph"]];
+function drawPairButtons(){
+  document.getElementById("pairs").innerHTML=PAIRS.map(([a,b])=>`<button data-a="${a}" data-b="${b}" aria-pressed="${a===pair.a&&b===pair.b}">${CL[a]} vs ${CL[b]}</button>`).join("");
+  document.querySelectorAll("#pairs button").forEach(btn=>btn.addEventListener("click",()=>{pair={a:btn.dataset.a,b:btn.dataset.b};drawPairButtons();drawPairs();}));
+}
+function pairRows(){
+  return DATA.mcnemar.filter(m=>m.a===pair.a&&m.b===pair.b);
+}
+function drawPairs(){
+  const rows=pairRows();
+  const svg=document.getElementById("pair-svg");
+  const W=Math.max(680,svg.clientWidth||900),H=330,L=150,R=28,T=18,B=30;
+  svg.setAttribute("viewBox",`0 0 ${W} ${H}`);
+  const maxAbs=Math.max(0.3,...rows.map(r=>Math.max(Math.abs(r.lo),Math.abs(r.hi))));
+  const x=v=>L+((v+maxAbs)/(2*maxAbs))*(W-L-R);
+  let o=`<line x1="${x(0)}" y1="${T}" x2="${x(0)}" y2="${H-B}" stroke="var(--line)"/>`;
+  o+=`<text x="${x(0)}" y="${H-10}" text-anchor="middle">0 pp</text>`;
+  o+=`<text x="${x(-maxAbs)}" y="${H-10}" text-anchor="start">${(-maxAbs*100).toFixed(0)} pp</text>`;
+  o+=`<text x="${x(maxAbs)}" y="${H-10}" text-anchor="end">+${(maxAbs*100).toFixed(0)} pp</text>`;
+  rows.forEach((r,i)=>{
+    const y=T+18+i*((H-T-B-24)/Math.max(rows.length,1));
+    const c=r.d>0?"var(--s1)":(r.d<0?"var(--s2)":"var(--muted)");
+    o+=`<text x="${L-10}" y="${y+4}" text-anchor="end">${r.m}</text>`;
+    o+=`<line x1="${x(r.lo)}" y1="${y}" x2="${x(r.hi)}" y2="${y}" stroke="${c}" stroke-width="2" opacity=".55"/>`;
+    o+=`<line x1="${x(r.lo)}" y1="${y-4}" x2="${x(r.lo)}" y2="${y+4}" stroke="${c}" stroke-width="1.5"/>`;
+    o+=`<line x1="${x(r.hi)}" y1="${y-4}" x2="${x(r.hi)}" y2="${y+4}" stroke="${c}" stroke-width="1.5"/>`;
+    o+=`<circle cx="${x(r.d)}" cy="${y}" r="5" fill="${c}" stroke="var(--panel)" stroke-width="1.5"/>`;
+    o+=`<text x="${x(r.hi)+8}" y="${y+3}" style="fill:var(--muted)">${(r.d*100).toFixed(1)} pp (p=${r.p.toFixed(2)})</text>`;
+  });
+  svg.innerHTML=o;
+  const tip=document.getElementById("tip");
+  svg.querySelectorAll("circle").forEach((el,i)=>{const r=rows[i];el.addEventListener("mouseenter",e=>{tip.textContent=`${r.m}: ${(r.d*100).toFixed(1)} pp; 95% CI ${(r.lo*100).toFixed(1)} to ${(r.hi*100).toFixed(1)} pp; discordant ${r.ca} vs ${r.cb} of ${r.n}`;tip.style.opacity="1";tip.style.left=Math.min(e.clientX+12,innerWidth-280)+"px";tip.style.top=(e.clientY-10)+"px";});el.addEventListener("mouseleave",()=>tip.style.opacity="0");});
+  document.getElementById("pair-title").innerHTML=`${CL[pair.a]} vs ${CL[pair.b]} <small>${rows.length} models · 12 paired cases each</small>`;
+  const sig=rows.filter(r=>r.p<0.05).length;
+  document.getElementById("pair-note").innerHTML=`<b>${sig} of ${rows.length}</b> models reach p&lt;0.05. All intervals cross zero or are reported as directions; the largest is ${(Math.max(...rows.map(r=>Math.abs(r.d)))*100).toFixed(1)} pp. A positive value means ${CL[pair.b]} answered more cases correctly.`;
+}
+document.getElementById("r-model").addEventListener("click",()=>setRel("model"));
+document.getElementById("r-cell").addEventListener("click",()=>setRel("cell"));
+function setRel(m){relMode=m;document.getElementById("r-model").setAttribute("aria-pressed",String(m==="model"));document.getElementById("r-cell").setAttribute("aria-pressed",String(m==="cell"));drawBars();}
+function drawBars(){
+  let rows;
+  if(relMode==="model"){
+    const t={};DATA.runs.forEach(r=>{if(!(r.reps>1))return;const x=t[r.m]||(t[r.m]={rc:0,ic:0});x.rc+=r.rc;x.ic+=r.ic;});
+    rows=Object.entries(t).map(([m,x])=>({label:m,diff:x.rc?((x.rc-x.ic)/x.rc):0})).sort((a,b)=>b.diff-a.diff);
+  }else{
+    rows=DATA.runs.filter(r=>r.reps>1&&r.rc>0).map(r=>({label:`${r.m} · ${CL[r.c]} · ${r.t}`,diff:(r.rc-r.ic)/r.rc})).sort((a,b)=>b.diff-a.diff).slice(0,10);
+  }
+  const max=Math.max(...rows.map(r=>r.diff),0.02);
+  document.getElementById("bars").innerHTML=rows.map(r=>`<div class="bar-row"><div class="nm" title="${r.label}">${r.label}</div><div class="track"><div class="fill" style="width:${(r.diff/max*100).toFixed(1)}%"></div></div><div class="v">${(r.diff*100).toFixed(1)}%</div></div>`).join("");
+}
+function drawGroupFilter(){
+  document.getElementById("group-filter").innerHTML=Object.keys(GN).map(g=>`<label class="chip" style="cursor:pointer;display:inline-flex;gap:6px;align-items:center;padding:6px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font-size:.8rem"><input type="checkbox" data-g="${g}" ${groups[g]?"checked":""}> <i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${GC[g]}"></i>${GN[g]}</label>`).join("");
+  document.querySelectorAll("#group-filter input").forEach(cb=>cb.addEventListener("change",()=>{groups[cb.dataset.g]=cb.checked;drawScatter();}));
+}
+function drawScatter(){
+  const svg=document.getElementById("scatter");
+  const pts=uniqueRuns(DATA.runs.filter(r=>r.k===r.n&&groups[r.g]));
+  const W=Math.max(680,svg.clientWidth||900),H=400,L=64,R=24,T=18,B=48;
+  svg.setAttribute("viewBox",`0 0 ${W} ${H}`);
+  const xs=pts.map(p=>Math.max(p.p95,500));
+  const xmin=Math.log10(Math.min(...xs)),xmax=Math.log10(Math.max(...xs));
+  const ymax=Math.max(...pts.map(p=>p.cost),0.01);
+  const ytop=Math.log10(1+ymax);
+  const x=v=>L+((Math.log10(Math.max(v,500))-xmin)/Math.max(xmax-xmin,0.001))*(W-L-R);
+  const y=v=>H-B-(Math.log10(1+v)/ytop)*(H-T-B);
+  let o=`<line x1="${L}" y1="${H-B}" x2="${W-R}" y2="${H-B}" stroke="var(--line)"/>`;
+  o+=`<line x1="${L}" y1="${T}" x2="${L}" y2="${H-B}" stroke="var(--line)"/>`;
+  for(let i=0;i<=4;i++){const yy=T+(H-T-B)*i/4;o+=`<line x1="${L}" y1="${yy}" x2="${W-R}" y2="${yy}" stroke="var(--line)" stroke-dasharray="2 4" opacity=".45"/>`;}
+  for(let i=0;i<=4;i++){const v=xmin+(xmax-xmin)*i/4;const xx=L+(W-L-R)*i/4;o+=`<text x="${xx}" y="${H-14}" text-anchor="middle">${Math.round(Math.pow(10,v)).toLocaleString()} ms</text>`;}
+  const yticks=[0,0.05,0.1,0.356].filter(v=>v<=ymax*1.001);
+  yticks.forEach(v=>{const yy=y(v);o+=`<text x="${L-8}" y="${yy+3}" text-anchor="end">${v===0?"$0":"$"+v.toFixed(3)}</text>`;});
+  const expensive=pts.slice().sort((a,b)=>b.cost-a.cost)[0];
+  if(expensive){const cx=x(expensive.p95),cy=y(expensive.cost);const anchor=cx>W-170?"end":"start";o+=`<text x="${cx+(anchor==="end"?-10:10)}" y="${cy-9}" text-anchor="${anchor}">${expensive.m} · ${CL[expensive.c]}</text>`;}
+  pts.forEach((p,i)=>{
+    const jitter=p.cost===0?(i%7-3)*0.004:0;
+    const cx=x(p.p95),cy=y(p.cost+jitter);
+    o+=`<circle cx="${cx}" cy="${cy}" r="7" fill="${GC[p.g]}" stroke="var(--panel)" stroke-width="2" tabindex="0" data-tip="${p.m} · ${CL[p.c]} · ${p.t} · $${p.cost.toFixed(3)}/correct · p95 ${p.p95.toLocaleString()} ms"/>`;
+  });
+  svg.innerHTML=o;
+  document.getElementById("scatter-legend").innerHTML=Object.keys(GN).map(g=>`<span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${GC[g]};margin-right:6px"></i>${GN[g]}</span>`).join("")+'<span style="margin-left:auto">Y: USD per correct · X: p95 latency (log)</span>';
+  const tip=document.getElementById("tip");
+  svg.querySelectorAll("circle").forEach(c=>{
+    const show=e=>{tip.textContent=c.dataset.tip;tip.style.opacity="1";tip.style.left=Math.min(e.clientX+12,innerWidth-300)+"px";tip.style.top=Math.max(e.clientY-10,8)+"px";};
+    c.addEventListener("mouseenter",show);c.addEventListener("mousemove",show);c.addEventListener("mouseleave",()=>tip.style.opacity="0");
+    c.addEventListener("focus",()=>{tip.textContent=c.dataset.tip;tip.style.opacity="1";});c.addEventListener("blur",()=>tip.style.opacity="0");
+  });
+}
+function uniqueRuns(list){
+  const m=new Map();
+  list.forEach(r=>{const k=r.m+"|"+r.c+"|"+r.t;const cur=m.get(k);
+    if(!cur||r.k>cur.k||(r.k===cur.k&&r.dr>cur.dr)||(r.k===cur.k&&r.dr===cur.dr&&(r.cost||0)<(cur.cost||0))||(r.k===cur.k&&r.dr===cur.dr&&(r.cost||0)===(cur.cost||0)&&r.p95<cur.p95))m.set(k,r);});
+  return [...m.values()];
+}
+function fullRuns(){return uniqueRuns(DATA.runs.filter(r=>r.ph!=="ws2"));}
+function drawTopo(){
+  const agg={};
+  fullRuns().forEach(r=>{const a=agg[r.t]||(agg[r.t]={k:0,n:0,cells:0,ms:new Set(),cs:new Set()});a.k+=r.k;a.n+=r.n;a.cells++;a.ms.add(r.m);a.cs.add(r.c);});
+  const rows=Object.entries(agg).map(([t,a])=>({t,rate:a.k/Math.max(a.n,1),k:a.k,n:a.n,cells:a.cells,ms:[...a.ms],cs:[...a.cs]})).sort((a,b)=>b.rate-a.rate);
+  const max=Math.max(...rows.map(r=>r.rate),0.01);
+  document.getElementById("topo-bars").innerHTML=rows.map(r=>`<div class="bar-row" data-t="${r.t}" style="cursor:pointer"><div class="nm">${TP[r.t][1]}</div><div class="track"><div class="fill" style="width:${(r.rate/max*100).toFixed(1)}%"></div></div><div class="v">${pct(r.rate)}</div></div>`).join("");
+  document.querySelectorAll("#topo-bars .bar-row").forEach(el=>el.addEventListener("click",()=>{
+    const r=rows.find(x=>x.t===el.dataset.t);
+    document.getElementById("topo-note").innerHTML=`<b>${TP[r.t][1]}</b> — ${r.k}/${r.n} correct, ${r.cells} cells. Models: ${r.ms.join(", ")}. Representations: ${r.cs.map(c=>CL[c]).join(", ")}. Confounded by design.`;
+  }));
+  document.getElementById("topo-coverage").innerHTML=rows.map(r=>`<tr><td>${TP[r.t][1]}</td><td>${r.ms.length}</td><td>${r.cs.sort().map(c=>c[0]).join(" ")}</td><td>${r.cells}</td></tr>`).join("");
+}
+function comboRuns(){return uniqueRuns(DATA.runs.filter(r=>r.m===combo.m&&r.c===combo.c));}
+function comboValue(r){return r.k/r.n;}
+function drawCombo(){
+  const mm=document.getElementById("combo-model"),cc=document.getElementById("combo-context");
+  if(!mm.options.length){mm.innerHTML=MODELS.map(m=>`<option>${m}</option>`).join("");cc.innerHTML=CT.map(c=>`<option value="${c}">${CL[c]}</option>`).join("");mm.value=combo.m;cc.value=combo.c;
+    mm.addEventListener("change",e=>{combo.m=e.target.value;drawCombo();});
+    cc.addEventListener("change",e=>{combo.c=e.target.value;drawCombo();});
+    document.getElementById("combo-sort").addEventListener("change",()=>drawCombo());
+  }
+  const sort=document.getElementById("combo-sort").value;
+  const rows=comboRuns().slice();
+  if(sort==="cost")rows.sort((a,b)=>(a.cost||0)-(b.cost||0));
+  else if(sort==="speed")rows.sort((a,b)=>a.p95-b.p95);
+  else rows.sort((a,b)=>b.k-a.k||b.dr-a.dr);
+  const title=document.getElementById("combo-title");
+  title.innerHTML=`Measured procedures <small id="combo-sub">${combo.m} · ${CL[combo.c]}</small>`;
+  document.getElementById("combo-rows").innerHTML=rows.length?rows.map(r=>`<tr><td>${TP[r.t]?TP[r.t][1]:r.t}</td><td>${r.k}/${r.n} (${pct(comboValue(r))})</td><td>${r.cost===0?"$0":("$"+r.cost.toFixed(3))}</td><td>${r.p95.toLocaleString()} ms</td></tr>`).join(""):'<tr><td colspan="4">No procedure measured on this pair.</td></tr>';
+  const best=rows.slice().sort((a,b)=>b.k-a.k||b.dr-a.dr||(a.cost||0)-(b.cost||0))[0];
+  document.getElementById("combo-note").innerHTML=best?`Best measured here: <b>${TP[best.t][1]}</b> ${best.k}/${best.n}; ${best.cost===0?"$0 marginal":"$"+best.cost.toFixed(3)+" per correct"}; p95 ${best.p95.toLocaleString()} ms. One cell; not a comparison across models.`:"";
+  const grid=document.getElementById("combo-matrix");
+  grid.innerHTML='<div></div>'+CT.map(c=>`<div class="mh">${CL[c]}</div>`).join("");
+  MODELS.forEach(m=>{
+    grid.insertAdjacentHTML("beforeend",`<div class="mm">${m}</div>`);
+    CT.forEach(c=>{
+      const rs=DATA.runs.filter(r=>r.m===m&&r.c===c);
+      if(!rs.length){grid.insertAdjacentHTML("beforeend",'<div class="mcell" style="border:1px dashed var(--line)">—</div>');return;}
+      const b=rs.slice().sort((a,b2)=>b2.k-a.k||b2.dr-a.dr||(a.cost||0)-(b2.cost||0))[0];
+      const q=bucket(b.k/b.n);
+      grid.insertAdjacentHTML("beforeend",`<div class="mcell q${q}${combo.m===m&&combo.c===c?" sel":""}" data-m="${m}" data-c="${c}" title="${m} · ${CL[c]} · ${TP[b.t][1]} ${b.k}/${b.n}">${TP[b.t][0]}<small>${b.k}/${b.n}</small></div>`);
+    });
+  });
+  grid.querySelectorAll(".mcell[data-m]").forEach(el=>el.addEventListener("click",()=>{combo={m:el.dataset.m,c:el.dataset.c};document.getElementById("combo-model").value=combo.m;document.getElementById("combo-context").value=combo.c;drawCombo();}));
+}
+function drawLeaderboard(){
+  let rows=uniqueRuns(DATA.runs);
+  if(lb==="cost")rows.sort((a,b)=>(a.cost||0)-(b.cost||0)||b.k-a.k);
+  else if(lb==="speed")rows.sort((a,b)=>a.p95-b.p95||b.k-a.k);
+  else rows.sort((a,b)=>b.k-a.k||b.dr-a.dr||(a.cost||0)-(b.cost||0));
+  document.getElementById("leaderboard").innerHTML=rows.slice(0,12).map((r,i)=>`<tr><td>${i+1}</td><td>${r.m}</td><td>${CL[r.c]}</td><td>${TP[r.t]?TP[r.t][1]:r.t}</td><td>${r.k}/${r.n}</td><td>${r.cost===0?"$0":("$"+r.cost.toFixed(3))}</td><td>${r.p95.toLocaleString()} ms</td></tr>`).join("");
+}
+document.getElementById("lb-acc").addEventListener("click",()=>setLb("acc"));
+document.getElementById("lb-cost").addEventListener("click",()=>setLb("cost"));
+document.getElementById("lb-speed").addEventListener("click",()=>setLb("speed"));
+function setLb(v){lb=v;["acc","cost","speed"].forEach(k=>document.getElementById("lb-"+k).setAttribute("aria-pressed",String(k===v)));drawLeaderboard();}
+const CLAIMS=[
+  ["Graph representation is the best context","84/84 in the balanced test; no significant pair and the intervals cross zero.","HYPOTHESIS","hyp"],
+  ["The bed is saturated","38 of 66 cells (57.6%) are 12/12, above the 50% protocol threshold.","VERIFIED FACT","fact"],
+  ["One best combination exists","Five distinct zero-cost cells tie at 12/12 and $0.000. No winner is claimed.","HYPOTHESIS","hyp"],
+  ["The strongest model needs no context help","glm-5-3 scores 100% in every measured cell, including raw text.","VERIFIED FACT","fact"],
+  ["The flipped-key rescore shows quality","It is a negative control: scores track the key by construction.","VERIFIED FACT","fact"],
+  ["The gold key is correct","Provisional, model-generated, unsigned, no loss matrix.","UNKNOWN","unk"],
+  ["ROI and transfer","No revenue, cost-of-error, volume or labour baseline was measured.","UNKNOWN","unk"]
+];
+document.getElementById("claims").innerHTML=CLAIMS.map(([t,b,l,c])=>`<div class="claim"><h3>${t}</h3><p>${b}</p><span class="label ${c}">${l}</span></div>`).join("");
+document.getElementById("baselines").innerHTML=DATA.baselines.map(b=>`<tr><td>${b.name}</td><td>${b.k}/${b.n}</td><td>${b.circ?"circular":"constant"}</td></tr>`).join("");
+document.getElementById("placebo").innerHTML=DATA.placebo.map(p=>`<tr><td>${p.c}</td><td>${p.k}/${p.n}</td></tr>`).join("");
+document.getElementById("ablation").innerHTML=DATA.ablation.map(a=>`<tr><td>${a.c}</td><td>${a.k}/${a.n}</td></tr>`).join("");
+drawHeat();drawPairButtons();drawPairs();drawBars();drawGroupFilter();drawScatter();drawTopo();drawCombo();drawLeaderboard();
+addEventListener("resize",()=>{drawPairs();drawScatter();});
+</script>
+</body>
+</html>

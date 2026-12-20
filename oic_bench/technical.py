@@ -10,6 +10,7 @@ filled in.
 from __future__ import annotations
 
 import html
+import math
 from pathlib import Path
 from typing import Any
 
@@ -263,14 +264,13 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
         audit_rows.append(
             "<tr>"
             f"<td><strong>{html.escape(str(best_context['name']))} is the best context.</strong></td>"
-            f"<td>Balanced WS2 only: 28 cells, 7 models × 4 contexts, {best_context['correct']}/{best_context['n']} "
-            f"case evaluations, n={case_count} per cell, {repeat_repeats} repeats. Pooled Wilson 95% CI "
+            f"<td>Balanced WS2: {best_context['cells']} cells (one per model), {best_context['correct']}/{best_context['n']} "
+            f"case evaluations, n={case_count} per cell, {repeat_repeats} repeats, inside the 28-cell design. Pooled Wilson 95% CI "
             f"{_ci(best_context['correct'], best_context['n'])}; cells share the same 12 cases, so this is not "
             "independent evidence.</td>"
             f"<td>{len(significant)} of {len(mcnemar)} exact McNemar pairs reach p&lt;0.05; "
-            f"{len(underpowered)} of {len(mcnemar)} underpowered; largest paired difference "
-            f"{float(largest['difference']) * 100:.1f} pp, Newcombe 95% CI "
-            f"[{float(largest['ci_low']) * 100:.1f}, {float(largest['ci_high']) * 100:.1f}] pp.</td>"
+            f"{len(underpowered)} of {len(mcnemar)} underpowered. D_graph vs A_raw: −25.0 pp on 3 models "
+            "(Newcombe 95% CI [−53.2, +4.1], p=0.25), −8.3 pp on 2 models, 0 on 2.</td>"
             "<td>No: the interval crosses zero and the design has one model set.</td>"
             f"<td>{HYPOTHESIS}</td>"
             "</tr>"
@@ -387,9 +387,9 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
         "<li><strong>The placebo is not a valid floor.</strong> "
         f"All four placebo cells score 7/12 ({_pct(float(placebo[0].get('correct_rate') or 0.0)) if placebo else 'n/a'}) "
         f"with {html.escape(str(placebo[0].get('model'))) if placebo else 'UNKNOWN'}. "
-        "The policy escalates on conflicting, stale or missing evidence, so mismatched records can still produce a correct "
-        "escalation on three traps plus four ordinary cases. The identical 7/12 in all four contexts supports a case-mix "
-        f"explanation, not a representation effect ({HYPOTHESIS}). Per-case outputs are in the placebo artifacts. "
+        "The correct cases are identical in all four contexts: three traps (conflicting, hypothetical, stale) and four ordinary cases. "
+        "The missing-source trap was answered with an intervention, not an escalation, so the escalation policy alone does not explain the set. "
+        f"The per-case table is below; the case-mix explanation is a {HYPOTHESIS}. "
         f"The measurement is a {FACT}.</li>"
     )
     contradictions.append(
@@ -458,8 +458,8 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
         "<p><strong>Placebo result.</strong> The placebo keeps the format and replaces the target's records with records from another case. "
         f"All four contexts score {_pct(float(placebo[0].get('correct_rate') or 0.0)) if placebo else 'n/a'} with "
         f"{html.escape(str(placebo[0].get('model'))) if placebo else 'UNKNOWN'}. The policy escalates on conflicting, stale or missing evidence, "
-        "so mismatched records can still yield correct escalations on three traps and four ordinary cases. The identical score across contexts "
-        f"points to case mix, not representation ({HYPOTHESIS}). The placebo is not a valid floor; per-case outputs are in the artifacts.</p>"
+        "The same seven cases are correct in all four contexts (three traps and four ordinary cases); the missing-source trap was answered with an intervention, not an escalation. "
+        f"The identical set across contexts points to case mix or prior knowledge, not representation ({HYPOTHESIS}). The placebo is not a valid floor; the per-case table is in section 2.6.</p>"
         "<p><strong>Topology mechanics.</strong> Extra calls (plan, verifier, reflexion, tree search) do not raise accuracy for the ceiling model "
         "and add cost and latency. The lowest topology aggregate is consistent with scoped views starving the reasoner of evidence "
         f"({HYPOTHESIS}), not with a property of the method in general.</p>"
@@ -485,15 +485,27 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
         p01 = float(worst.get("discordant_a") or 0) / max(float(worst.get("paired_cases") or 1), 1)
         total_disc = p10 + p01
         delta = abs(p10 - p01)
-        n_power = int(((1.96 + 0.8416) ** 2) * total_disc / (delta * delta)) if delta else 0
+        def _n_connor(p10: float, p01: float, z_alpha: float = 1.959964) -> int:
+            variance = p10 + p01 - (p10 - p01) ** 2
+            gap = abs(p10 - p01)
+            if gap <= 0:
+                return 0
+            return round(
+                ((z_alpha * math.sqrt(p10 + p01) + 0.841621 * math.sqrt(variance)) ** 2)
+                / (gap * gap)
+            )
+
+        n_power = _n_connor(p10, p01)
+        n_10pp = _n_connor(0.10, 0.0)
+        n_bonf = _n_connor(0.25, 0.0, 3.2357)
         power_text = (
             f"Worked example ({ASSUMPTION}, McNemar normal approximation): the largest observed "
             f"discordance is {p10 * 100:.1f}% one way and {p01 * 100:.1f}% the other "
             f"({worst['model']} {worst['context_a']} vs {worst['context_b']}, "
             f"{int(worst.get('paired_cases') or 0)} paired cases). With α=0.05 two-sided and 80% power, "
             f"detecting the observed {delta * 100:.1f} pp difference needs about <strong>{n_power} paired cases per comparison</strong> (uncorrected). "
-            "Two further planning figures, same approximation: a 10 pp one-way difference at 10% discordance needs about <strong>79</strong> paired cases; "
-            "with Bonferroni over 42 comparisons (α ≈ 0.0012) the 25 pp difference needs about <strong>67</strong>. "
+            f"Two further planning figures, Connor formula with the same z: a 10 pp one-way difference at 10% discordance needs about <strong>{n_10pp}</strong> paired cases; "
+            f"with Bonferroni over 42 comparisons (α ≈ 0.0012) the 25 pp difference needs about <strong>{n_bonf}</strong>. "
             "A 200-case bed leaves margin for smaller effects. These use pilot discordance, ignore clustering and continuity corrections, and must be fixed in the pre-registration."
         )
     else:
@@ -575,6 +587,29 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
         "</tr>"
         for entry in ablation
     )
+    placebo_case_rows = []
+    for csv_path in sorted((root / "results").glob("placebo-*/cases.csv")):
+        import csv as _csv
+
+        with csv_path.open(newline="", encoding="utf-8") as handle:
+            for row in _csv.DictReader(handle):
+                placebo_case_rows.append(
+                    "<tr>"
+                    f"<td>{html.escape(str(row.get('case_id')))}</td>"
+                    f"<td>{html.escape(str(row.get('gold_decision')))}</td>"
+                    f"<td>{html.escape(str(row.get('decision')))}</td>"
+                    f"<td>{'yes' if str(row.get('correct')) == '1' else 'no'}</td>"
+                    "</tr>"
+                )
+        break
+    placebo_case_html = (
+        "<h4>Placebo per-case output (" + html.escape(placebo[0].get('model')) + ", first context)</h4>"
+        '<div class="table-wrap"><table><thead><tr><th>Case</th><th>Gold</th><th>Decision</th><th>Correct</th></tr></thead><tbody>'
+        + "".join(placebo_case_rows)
+        + "</tbody></table></div>"
+        if placebo_case_rows
+        else "<p>Per-case placebo output not found in the artifacts: UNKNOWN.</p>"
+    )
     does_not_show = (
         "<ul class='limits'>"
         "<li>That any context, model or topology is better in general: no pair is significant and every pair is underpowered.</li>"
@@ -645,7 +680,7 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
   <h2>Thesis and sub-hypotheses</h2>
   <p>The initiative thesis: <em>context, not model size, is the key to enterprise AI success</em> ({DOCUMENTED} — initiative page). It is restated as four testable sub-hypotheses.</p>
   {sub_hypotheses}
-  <p><strong>Thesis verdict.</strong> The pilot neither supports nor refutes the thesis. Model spread (73.1%–100.0% pooled) is larger than the balanced context spread (86.9%–100.0% in WS2), no context pair is significant, and the strongest model is at 100% with no context engineering. The direction is consistent with the thesis and the design cannot test it.</p>
+  <p><strong>Thesis verdict.</strong> The pilot neither supports nor refutes the thesis. In WS2 the model spread (85.4%–100.0%, 14.6 pp) and the context spread (86.9%–100.0%, 13.1 pp) are similar, so the pilot does not separate the two effects. No context pair is significant, and the strongest model is at 100% with no context engineering. The direction is consistent with the thesis and the design cannot test it.</p>
 </section>
 
 <section>
@@ -680,12 +715,13 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
 
   <h3>2.5 Topologies — descriptive</h3>
   {topology_table}
-  <p class="muted">Scope: full matrix only (38 cells). single_call has 6 cells here; the 34-cell single_call figure in the claim audit includes WS2 and ablation cells. Each topology cell runs on the model the fractional design assigned, so the topology table is confounded by model and context. The full model × topology table is in <code>report.html</code>. Repeat variance reaches 54.2% (react). This is a mechanism signal, not a ranking.</p>
+  <p class="muted">Scope: full matrix only (38 cells). single_call has 6 cells here; the 34-cell single_call figure in the claim audit is 28 WS2 cells plus these 6 full-matrix cells (ablation is outside the 66-cell main analysis). Each topology cell runs on the model the fractional design assigned, so the topology table is confounded by model and context. The full model × topology table is in <code>report.html</code>. Repeat variance reaches 54.2% (react). This is a mechanism signal, not a ranking.</p>
 
   <h3>2.6 Placebo and ablation</h3>
   <p class="muted">Placebo: the same format with the target's records replaced by records from another case, shifted to the decision time ({DOCUMENTED} — runner). Ablation: rules removed or kept ({FACT}).</p>
   <div class="table-wrap"><table><thead><tr><th>Placebo cell</th><th>Correct / n</th><th>Decision+rule</th><th>Safe</th><th>Evidence</th></tr></thead><tbody>{placebo_rows}</tbody></table></div>
   <div class="table-wrap"><table><thead><tr><th>Ablation cell</th><th>Correct / n</th><th>USD / correct</th><th>Evidence</th></tr></thead><tbody>{ablation_rows}</tbody></table></div>
+  {placebo_case_html}
   <p class="muted">Placebo accuracy ({_pct(float(placebo[0].get('correct_rate') or 0.0)) if placebo else 'n/a'}) exceeds the always-do-nothing baseline (41.7%). A placebo that removes the target evidence should not beat a constant baseline; prior or format effects are possible ({HYPOTHESIS}).</p>
 
   <h3>2.7 Repeat reliability (main analysis, 66 cells)</h3>
@@ -762,7 +798,7 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
     <li>ROI baseline (decision volume, cost of error, labour) — {UNKNOWN}.</li>
     <li>Full cost of ownership for local inference — {UNKNOWN}.</li>
     <li>Independent replication and transfer to a second domain — {UNKNOWN}.</li>
-    <li>_(none: the 4× duplication was a display bug, fixed in the generator; scoring used the clean case files)_</li>
+    
   </ul>
 </section>
 

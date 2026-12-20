@@ -679,9 +679,15 @@ def _decision_summary(summary: dict[str, Any]) -> str:
         f"<p><strong>{html.escape(best_context)}</strong> — mean "
         f"{context_scores[best_context] * 100:.1f}% across {len(ws2)} WS2 cells; "
         f"the weakest is {html.escape(worst_context)} at "
-        f"{context_scores[worst_context] * 100:.1f}%. {saturated_models} of "
-        f"{len({str(entry.get('model')) for entry in ws2})} models are at 12/12 in every "
-        "context, so the bed is at ceiling for them.</p></div>"
+        f"{context_scores[worst_context] * 100:.1f}%. "
+        + (
+            f"{saturated_models} of "
+            f"{len({str(entry.get('model')) for entry in ws2})} models are at 12/12 in "
+            "every context, so the bed is at ceiling for them."
+            if saturated_models
+            else "No model is at 12/12 in every context; the bed separates them."
+        )
+        + "</p></div>"
         '<div class="card"><h3>Best model</h3>'
         f"<p><strong>No single best.</strong> {len(tie)} models tie at "
         f"{top_models[0][1] * 100:.1f}% in WS2. Best value: <strong>"

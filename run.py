@@ -219,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="run.py",
         description="Ask three things, then build and run the OIC context study.",
     )
-    parser.add_argument("--workspace", default="workspace", help="where to put data/, results/ and reports/ (default: ./workspace)")
+    parser.add_argument("--workspace", default=".", help="where to put data/ and results/")
     parser.add_argument("--description", help="use case in one paragraph")
     parser.add_argument("--provider", help="curvebender | watsonx | ollama")
     parser.add_argument("--model", help="model id")
@@ -603,7 +603,7 @@ def main(argv: list[str] | None = None) -> int:
     cost = sum(float(entry.get("cost_usd") or 0) for entry in runs)
     tokens = sum(
         (float(entry.get("tokens_in_mean") or 0) + float(entry.get("tokens_out_mean") or 0))
-        * float(entry.get("measured_cases") or 0)
+        * float(entry.get("measured_cases") or entry.get("n_cases") or 0)
         for entry in runs
     )
 

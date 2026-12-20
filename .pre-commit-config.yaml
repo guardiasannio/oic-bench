@@ -1,0 +1,8 @@
+repos:
+  - repo: local
+    hooks:
+      - id: oic-bench-secrets
+        name: scan staged files for credentials
+        entry: python3 scripts/check_secrets.py
+        language: system
+        pass_filenames: false

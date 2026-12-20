@@ -15,7 +15,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .backends import CostTracker, WatsonxBackend, load_model_configs, models_path
+from .backends import CostTracker, WatsonxBackend, models_path
 from .workspace import init_workspace
 
 ENV_EXAMPLE = """\
@@ -66,21 +66,10 @@ def _write_env(root: Path, key: str, value: str) -> None:
     os.environ[key] = value
 
 
-def _stub_config() -> dict[str, Any]:
-    return {
-        "name": "stub",
-        "backend": "stub",
-        "model": "stub-1",
-        "label": "stub (deterministic plumbing, not evidence about a model)",
-    }
-
-
-def _model_identity(config: dict[str, Any]) -> tuple[str, str, str, str]:
-    return (
-        str(config.get("backend", "")),
-        str(config.get("model", "")),
-        str(config.get("base_url", config.get("url", ""))),
-        str(config.get("project", "")),
+def _model_identity(config: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(
+        str(config.get(key) or "")
+        for key in ("name", "backend", "model", "base_url", "project")
     )
 
 
@@ -90,12 +79,25 @@ def _write_models(
     keep_stub: bool,
     preserve_models: bool = False,
 ) -> None:
-    """Write the primary model; on a rerun keep the group test models."""
+    """Write the primary model; on a rerun keep the other configured models."""
     models: list[dict[str, Any]] = []
+    if keep_stub:
+        models.append(
+            {
+                "name": "stub",
+                "backend": "stub",
+                "model": "stub-1",
+                "label": "stub (deterministic plumbing, not evidence about a model)",
+            }
+        )
     if preserve_models and config:
-        old_models = load_model_configs(root)
+        path = models_path(root)
+        try:
+            old = json.loads(path.read_text(encoding="utf-8")).get("models", [])
+        except (OSError, ValueError):
+            old = []
         wanted = _model_identity(config)
-        for item in old_models:
+        for item in old:
             if not isinstance(item, dict) or str(item.get("backend")) == "stub":
                 continue
             if _model_identity(item) == wanted:
@@ -105,8 +107,6 @@ def _write_models(
             models.append(dict(item))
     if config:
         models.append(config)
-    if keep_stub:
-        models.insert(0, _stub_config())
     path = models_path(root)
     path.write_text(
         json.dumps({"models": models}, indent=2, ensure_ascii=False) + "\n",

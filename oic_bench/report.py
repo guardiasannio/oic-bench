@@ -1162,12 +1162,88 @@ def _usefulness_html(summary: dict[str, Any]) -> str:
     )
 
 
-def _repeat_html(summary: dict[str, Any]) -> str:
-    entries = [
+def _repeat_entries(summary: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
         entry
         for entry in summary.get("runs", [])
         if int(entry.get("repeats") or 0) > 1
+        and int(entry.get("repeat_cases") or 0) > 0
     ]
+
+
+def _repeat_summary_html(summary: dict[str, Any]) -> str:
+    """Visible aggregate of the repeat check: totals, by model, by topology."""
+    entries = _repeat_entries(summary)
+    if not entries:
+        return "<p>not measured: this run used one repeat per case.</p>"
+    repeats = max(int(entry.get("repeats") or 0) for entry in entries)
+    cases = sum(int(entry.get("repeat_cases") or 0) for entry in entries)
+    identical = sum(int(entry.get("identical_repeat_cases") or 0) for entry in entries)
+    differing = cases - identical
+    fully_identical = sum(1 for entry in entries if entry.get("identical_repeats"))
+    share = (100.0 * differing / cases) if cases else 0.0
+
+    def aggregate(key: str) -> list[tuple[str, int, int, int, int]]:
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for entry in entries:
+            groups.setdefault(str(entry.get(key)), []).append(entry)
+        out = []
+        for name, rows in groups.items():
+            group_cases = sum(int(row.get("repeat_cases") or 0) for row in rows)
+            group_same = sum(
+                int(row.get("identical_repeat_cases") or 0) for row in rows
+            )
+            out.append(
+                (
+                    name,
+                    len(rows),
+                    group_cases,
+                    group_cases - group_same,
+                    sum(1 for row in rows if row.get("identical_repeats")),
+                )
+            )
+        return sorted(out, key=lambda item: (-item[3], item[0]))
+
+    def table(title: str, key: str, label: str) -> str:
+        rows = []
+        for name, cells, group_cases, group_diff, group_all in aggregate(key):
+            pct = (100.0 * group_diff / group_cases) if group_cases else 0.0
+            rows.append(
+                "<tr>"
+                f"<td>{html.escape(name)}</td>"
+                f"<td>{cells}</td>"
+                f"<td>{group_cases}</td>"
+                f"<td>{group_diff}</td>"
+                f"<td>{pct:.1f}%</td>"
+                f"<td>{group_all} / {cells}</td>"
+                "</tr>"
+            )
+        return (
+            f"<h3>{html.escape(title)}</h3>"
+            '<div class="table-wrap"><table><thead><tr>'
+            f"<th>{html.escape(label)}</th><th>Cells</th><th>Cases repeated</th>"
+            "<th>Different</th><th>Different share</th>"
+            "<th>Cells fully identical</th>"
+            "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+        )
+
+    return (
+        f'<p class="lede">Every measured cell ran each case {repeats} times with '
+        "the same frozen inputs. Of "
+        f"<strong>{cases}</strong> case-repeats, <strong>{identical}</strong> "
+        f"produced the same decision and rule and <strong>{differing}</strong> "
+        f"differed (<strong>{share:.1f}%</strong>); "
+        f"<strong>{fully_identical} of {len(entries)}</strong> cells were identical "
+        "on every case. That spread is model and provider variance at temperature 0, "
+        "not a change of input. A single run is one draw, so a one-case gap between "
+        "two combinations is not a result by itself.</p>"
+        + table("By model", "model", "Model")
+        + table("By topology", "topology", "Topology")
+    )
+
+
+def _repeat_html(summary: dict[str, Any]) -> str:
+    entries = _repeat_entries(summary)
     if not entries:
         return "<p>not measured: this run used one repeat per case.</p>"
     rows = []
@@ -1190,14 +1266,13 @@ def _repeat_html(summary: dict[str, Any]) -> str:
             f"<td>{int(entry.get('repeat_cases') or 0)}</td>"
             f"<td>{int(entry.get('identical_repeat_cases') or 0)}</td>"
             f"<td>{int(entry.get('differing_repeat_cases') or 0)}</td>"
-            f"<td>{html.escape(str(entry.get('identical_repeats')))}</td>"
+            f"<td>{'yes' if entry.get('identical_repeats') else 'no'}</td>"
             "</tr>"
         )
     return (
-        "<p class=\"lede\">Repeats are a reliability check, not independent "
-        "observations. Identical means every repeat of that case produced the same "
-        "decision and rule. A differing count is real model/provider variance at "
-        "temperature 0.</p>"
+        "<h3>Every measured cell</h3>"
+        "<p class=\"small muted\">Identical means every repeat of that case "
+        "produced the same decision and rule.</p>"
         "<div class=\"table-wrap\"><table><thead><tr><th>Phase</th><th>Model</th>"
         "<th>Context</th><th>Topology</th><th>Repeats</th><th>Cases repeated</th>"
         "<th>Identical</th><th>Different</th><th>All identical</th>"
@@ -1555,6 +1630,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 {_grid_html(summary)}
 
 <h2>Repeat reliability</h2>
+{_repeat_summary_html(summary)}
 {_repeat_html(summary)}
 
 <h2>Full model &times; topology table</h2>

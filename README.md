@@ -23,11 +23,7 @@ result.
 
 You need Python 3.10+ and one model endpoint. Nothing else is required.
 
-A silent walkthrough is in `media/oic-bench-team-walkthrough.mp4` (captions on screen).
-
 ```bash
-git clone --branch gift https://github.com/guardiasannio/oic-bench.git
-cd oic-bench
 python3 run.py
 ```
 

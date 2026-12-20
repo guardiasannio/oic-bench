@@ -24,6 +24,7 @@ from .report import (
     _keysens_text,
     _mcnemar_table,
     _repeat_html,
+    _repeat_summary_html,
     _report_key,
     _run_table,
 )
@@ -162,6 +163,11 @@ a { color: var(--accent); }
 <section>
   <h2>Best measured combinations</h2>
   $top_combinations
+</section>
+
+<section>
+  <h2>Same inputs, three runs</h2>
+  $repeats
 </section>
 
 <section>
@@ -950,6 +956,7 @@ def _write_executive_story(root: Path, summary: dict[str, Any], description: str
         decision=_decision_summary(summary),
         top_combinations=_best_per_model_table(summary),
         repeat_html=_repeat_html(summary),
+        repeats=_repeat_summary_html(summary),
         best_value=_best_value_html(summary),
         combinations=_combination_table(summary),
         model_context=_model_context_table(summary),

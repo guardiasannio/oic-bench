@@ -23,6 +23,7 @@ from .report import (
     _findings,
     _keysens_text,
     _mcnemar_table,
+    _repeat_html,
     _report_key,
     _run_table,
 )
@@ -237,6 +238,11 @@ a { color: var(--accent); }
 <section>
   <h2>Workstreams</h2>
   <div class="card">$ws_html</div>
+</section>
+
+<section>
+  <h2>Repeat reliability</h2>
+  $repeat_html
 </section>
 
 <section>
@@ -936,6 +942,7 @@ def write_story(root: Path, summary: dict[str, Any], description: str | None = N
         recommendation=html.escape(recommendation),
         decision=_decision_summary(summary),
         top_combinations=_best_per_model_table(summary),
+        repeat_html=_repeat_html(summary),
         best_value=_best_value_html(summary),
         combinations=_combination_table(summary),
         model_context=_model_context_table(summary),

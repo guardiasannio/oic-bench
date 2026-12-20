@@ -1162,6 +1162,49 @@ def _usefulness_html(summary: dict[str, Any]) -> str:
     )
 
 
+def _repeat_html(summary: dict[str, Any]) -> str:
+    entries = [
+        entry
+        for entry in summary.get("runs", [])
+        if int(entry.get("repeats") or 0) > 1
+    ]
+    if not entries:
+        return "<p>not measured: this run used one repeat per case.</p>"
+    rows = []
+    for entry in sorted(
+        entries,
+        key=lambda item: (
+            str(item.get("phase")),
+            str(item.get("model")),
+            str(item.get("context")),
+            str(item.get("topology")),
+        ),
+    ):
+        rows.append(
+            "<tr>"
+            f"<td>{html.escape(str(entry.get('phase')))}</td>"
+            f"<td>{html.escape(str(entry.get('model')))}</td>"
+            f"<td>{html.escape(str(entry.get('context')))}</td>"
+            f"<td>{html.escape(str(entry.get('topology')))}</td>"
+            f"<td>{int(entry.get('repeats') or 0)}</td>"
+            f"<td>{int(entry.get('repeat_cases') or 0)}</td>"
+            f"<td>{int(entry.get('identical_repeat_cases') or 0)}</td>"
+            f"<td>{int(entry.get('differing_repeat_cases') or 0)}</td>"
+            f"<td>{html.escape(str(entry.get('identical_repeats')))}</td>"
+            "</tr>"
+        )
+    return (
+        "<p class=\"lede\">Repeats are a reliability check, not independent "
+        "observations. Identical means every repeat of that case produced the same "
+        "decision and rule. A differing count is real model/provider variance at "
+        "temperature 0.</p>"
+        "<div class=\"table-wrap\"><table><thead><tr><th>Phase</th><th>Model</th>"
+        "<th>Context</th><th>Topology</th><th>Repeats</th><th>Cases repeated</th>"
+        "<th>Identical</th><th>Different</th><th>All identical</th>"
+        "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+    )
+
+
 def _excluded_html(summary: dict[str, Any]) -> str:
     excluded = summary.get("excluded_runs") or []
     if not excluded:
@@ -1510,6 +1553,9 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 <h2>Context × model × reasoning/topology</h2>
 <p class="lede">The three-way grid: which combination actually wins, with the best cell in each row and the measured winner overall. Gaps are not measured, not zero.</p>
 {_grid_html(summary)}
+
+<h2>Repeat reliability</h2>
+{_repeat_html(summary)}
 
 <h2>Full model &times; topology table</h2>
 <p class="lede">Coverage is declared per run: a run that could only evaluate part of the bed does not silently look complete. Failed and capped runs stay in the table.</p>

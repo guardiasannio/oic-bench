@@ -237,6 +237,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--cases", type=int, default=6, help="number of cases in a generated bed (default 6)")
     parser.add_argument(
+        "--repeats",
+        type=int,
+        default=1,
+        help="temperature-0 repetitions per case (pilot 1-5; main 1 + technical subset)",
+    )
+    parser.add_argument(
         "--watsonx-test-model",
         action="append",
         dest="watsonx_test_model",
@@ -555,7 +561,7 @@ def main(argv: list[str] | None = None) -> int:
             root,
             design,
             force=args.force_main,
-            repeats=1,
+            repeats=args.repeats,
             cases=cases,
             model_configs=load_model_configs(root),
         )
@@ -579,6 +585,7 @@ def main(argv: list[str] | None = None) -> int:
             design=design_info["profile"],
             force_main=args.force_main,
             timeout=args.timeout,
+            repeats=args.repeats,
         )
     except DesignRefused as exc:
         print(str(exc), file=sys.stderr)

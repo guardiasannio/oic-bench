@@ -397,8 +397,8 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
     )
     contradictions.append(
         "<li><strong>Duplicated paragraph in the use-case text.</strong> "
-        "The twelve case files in this bed and policy.json were checked: no paragraph repeats. "
-        "The duplication reported in the reviewed copy does not reproduce in this bed; which text was scored there is UNKNOWN.</li>"
+        "Checked this bed: the twelve case files and policy.json contain no duplicated paragraph, so the duplication does not reproduce here. "
+        "If a different copy was scored, which one it was is UNKNOWN.</li>"
     )
 
     # ---------------- causes ----------------
@@ -729,7 +729,7 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
     <li>ROI baseline (decision volume, cost of error, labour) — {UNKNOWN}.</li>
     <li>Full cost of ownership for local inference — {UNKNOWN}.</li>
     <li>Independent replication and transfer to a second domain — {UNKNOWN}.</li>
-    <li>Source of the 4× duplicated paragraph in the reviewed copy — the current 12 case files and policy contain no duplicate; {UNKNOWN} which text was scored there.</li>
+    <li>Source of the 4× duplicated paragraph reported externally — the current 12 case files and policy contain no duplicate ({FACT} — checked); {UNKNOWN} which text that external copy scored.</li>
   </ul>
 </section>
 

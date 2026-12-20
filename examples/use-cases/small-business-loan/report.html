@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Enterprise Context Advantage — Small Business Lending</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+:root {
+  --bg: #f2f5f7; --panel: #ffffff; --ink: #111820; --muted: #53616d;
+  --line: #d5dde4; --accent: #1d4f7a; --accent-2: #0b6b4f; --warn: #8a4b00;
+  --bad: #a2191f; --code: #0d1620; --code-ink: #e4edf4; --chip: #e8eef4;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b1117; --panel: #121a22; --ink: #e6edf3; --muted: #9fb0bf;
+    --line: #26323d; --accent: #7db4e6; --accent-2: #6fdc9b; --warn: #e0b15d;
+    --bad: #ff9b86; --code: #070c11; --code-ink: #dbe6f0; --chip: #1b2631;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b1117; --panel: #121a22; --ink: #e6edf3; --muted: #9fb0bf;
+  --line: #26323d; --accent: #7db4e6; --accent-2: #6fdc9b; --warn: #e0b15d;
+  --bad: #ff9b86; --code: #070c11; --code-ink: #dbe6f0; --chip: #1b2631;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.55 "IBM Plex Sans", ui-sans-serif, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1120px; margin: 0 auto; }
+header { padding: 44px 0 26px; display: grid; gap: 12px; }
+.eyebrow { font: 500 12px/1 "IBM Plex Mono", ui-monospace, monospace; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+h1 { margin: 0; font-size: clamp(1.8rem, 4.4vw, 3rem); line-height: 1.08; letter-spacing: -0.025em; text-wrap: balance; font-weight: 600; }
+.lede { margin: 0; max-width: 72ch; color: var(--muted); font-size: 1.06rem; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 3px 10px; font: 500 12px/1.4 "IBM Plex Mono", ui-monospace, monospace; color: var(--muted); }
+section { border-top: 1px solid var(--line); padding: 30px 0; }
+h2 { margin: 0 0 6px; font-size: 1.25rem; letter-spacing: -0.01em; }
+h3 { margin: 0 0 4px; font-size: 1rem; }
+p { margin: 6px 0; }
+.small { font-size: .88rem; }
+.muted { color: var(--muted); }
+.grid { display: grid; gap: 14px; }
+.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+.card p:last-child { margin-bottom: 0; }
+.brief { border-left: 4px solid var(--accent); }
+.brief ol { margin: 8px 0 0; padding-left: 20px; }
+.brief li { margin: 8px 0; }
+.recommend { font-weight: 600; color: var(--accent); }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0; }
+.tab, .metric {
+  font: 500 13px/1.2 "IBM Plex Mono", ui-monospace, monospace;
+  color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 7px; padding: 8px 11px; cursor: pointer;
+}
+.tab[aria-selected="true"], .metric[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+:root[data-theme="dark"] .tab[aria-selected="true"], :root[data-theme="dark"] .metric[aria-pressed="true"] { color: #08111a; }
+button:focus-visible, a:focus-visible { outline: 3px solid var(--warn); outline-offset: 2px; }
+select {
+  font: 500 13px/1.2 "IBM Plex Mono", ui-monospace, monospace; color: var(--ink);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px;
+}
+pre {
+  margin: 10px 0 0; padding: 14px; background: var(--code); color: var(--code-ink);
+  border-radius: 8px; overflow-x: auto; max-height: 360px; overflow-y: auto;
+  font: 12.5px/1.55 "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre;
+}
+.viewhead { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; justify-content: space-between; }
+.viewnote { color: var(--muted); font-size: .86rem; }
+.bars { display: grid; gap: 10px; margin-top: 12px; }
+.bar-row { display: grid; grid-template-columns: 150px 1fr 58px; gap: 10px; align-items: center; font-size: .9rem; }
+.bar-label { font: 500 12px/1.2 "IBM Plex Mono", ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track { height: 14px; background: var(--chip); border-radius: 999px; overflow: hidden; }
+.fill { height: 100%; background: var(--accent); border-radius: 999px; }
+.fill.base { background: var(--muted); opacity: .55; }
+.value { text-align: right; font: 500 12px/1.2 "IBM Plex Mono", ui-monospace, monospace; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: .82rem; margin-top: 8px; }
+.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; background: var(--accent); vertical-align: -1px; }
+.legend .base::before { background: var(--muted); opacity: .55; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+table { border-collapse: collapse; width: 100%; font-size: .84rem; min-width: 760px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+tr:last-child td { border-bottom: 0; }
+.callout { border-left: 4px solid var(--warn); background: var(--panel); padding: 10px 12px; border-radius: 0 8px 8px 0; }
+.limits { margin: 0; padding-left: 18px; }
+.limits li { margin: 6px 0; }
+footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--muted); font-size: .84rem; display: flex; flex-wrap: wrap; gap: 14px; justify-content: space-between; }
+code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: .88em; }
+a { color: var(--accent); }
+@media (max-width: 820px) { .cols-2 { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .bar-row { grid-template-columns: 110px 1fr 50px; } header { padding-top: 30px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="eyebrow">OIC · Enterprise Context Advantage</div>
+  <h1>Enterprise Context Advantage — Small Business Lending</h1>
+  <p class="lede">A bank analyst must decide whether to approve, decline, or escalate a small-business loan application. Evidence: the applicant&#x27;s financial statements, the credit-bureau report, and collateral records. Decisions: approve, decline, escalate. Include a missing financial statement, a stale credit-bureau report, conflicting collateral valuations, and a hypothetical what-if case. The frozen bed for this use case lives in `data/cases/` with its policy in `data/policy.json`. The gold key is PROVISIONAL until a domain expert signs it.</p>
+  <div class="meta">
+    <span class="chip">6 cases</span>
+    <span class="chip">1 models</span>
+    <span class="chip">key PROVISIONAL</span>
+    <span class="chip">generated 2026-12-18T15:32:42Z</span>
+  </div>
+</header>
+
+<section>
+  <h2>Executive brief</h2>
+  <div class="card brief">
+    <ol><li><strong>Context representation moves the correct rate.</strong> Across WS2 the best representation was D_graph at 100.0% correct; the weakest was A_raw at 83.3%. The spread is 16.7 percentage points at the same token budget. One model and this case count are a direction, not a conclusion.</li><li><strong>Topology is a second, smaller lever.</strong> On the best WS2 context, fixed_pipeline had the highest correct rate (100.0%) among the nine topologies. A tie is a tie; do not read a winner from one model.</li><li><strong>Safe is not correct.</strong> always_escalate reaches a safe rate of 66.7% but only 66.7% correct. always_approve is safe 16.7% of the time and correct 16.7%. Maxing safety alone is not a solution.</li><li><strong>Coverage and spend are explicit.</strong> 20 run artifacts, minimum case coverage 100.0%, measured spend $1.3540. Run statuses: ok=20. Failed and capped runs are kept.</li></ol>
+    <p class="recommend">Recommendation. Recommendation: use D_graph as the default context; one model and this case count are a direction, and a domain expert must sign the key before anyone quotes the number.</p>
+  </div>
+</section>
+
+<section>
+  <h2>The setup</h2>
+  <div class="grid cols-2">
+    <div class="card">
+      <h3>The use case</h3>
+      <p>A bank analyst must decide whether to approve, decline, or escalate a small-business loan application. Evidence: the applicant&#x27;s financial statements, the credit-bureau report, and collateral records. Decisions: approve, decline, escalate. Include a missing financial statement, a stale credit-bureau report, conflicting collateral valuations, and a hypothetical what-if case. The frozen bed for this use case lives in `data/cases/` with its policy in `data/policy.json`. The gold key is PROVISIONAL until a domain expert signs it.</p>
+      <p class="small muted">Decision vocabulary: approve, decline, escalate. Required evidence: financial_statement, credit_bureau_report, collateral_record.</p>
+    </div>
+    <div class="card">
+      <h3>The four representations</h3>
+      <p class="small"><strong>A · raw</strong> — plain chunks, no ids, no timestamps.<br>
+      <strong>B · curated</strong> — records with source ids, freshness and provenance.<br>
+      <strong>C · wiki</strong> — one synthesized page per case.<br>
+      <strong>D · graph</strong> — triples with source ids, plus rule nodes; the selected rule is marked.</p>
+      <p class="small muted">Same facts, same ~2,300-token budget. The reasoner sees one view, never the raw case.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>One case, four views</h2>
+  <p class="muted">The case is <code>case-approve</code>. These are the harness views, not an illustration.</p>
+  <div class="tabs" role="tablist" aria-label="Representations">
+    <button class="tab" data-view="A" aria-selected="true" type="button">A · raw</button>
+    <button class="tab" data-view="B" aria-selected="false" type="button">B · curated</button>
+    <button class="tab" data-view="C" aria-selected="false" type="button">C · wiki</button>
+    <button class="tab" data-view="D" aria-selected="false" type="button">D · graph</button>
+  </div>
+  <div class="card">
+    <div class="viewhead"><h3 id="view-title">A · raw</h3><span class="viewnote" id="view-note">108 tokens</span></div>
+    <pre id="view-A" role="tabpanel">Question: Should the small-business loan application be approved, declined, or escalated?
+
+Retrieved chunks (no source ids, no timestamps):
+- financial_statement: {&quot;note&quot;: &quot;Current financial statement.&quot;, &quot;value&quot;: 0.9} financial_statement
+- collateral_record: {&quot;note&quot;: &quot;Collateral valuation record.&quot;, &quot;value&quot;: 3.0} collateral_record
+- credit_bureau_report: {&quot;note&quot;: &quot;Current credit-bureau report.&quot;, &quot;value&quot;: 0.8} credit_bureau_report</pre>
+    <pre id="view-B" role="tabpanel" hidden>Question: Should the small-business loan application be approved, declined, or escalated?
+
+Curated source records:
+- [rec-1] kind=financial_statement acquired_at=2026-03-10T06:00:00Z freshness=fresh payload={&quot;note&quot;: &quot;Current financial statement.&quot;, &quot;value&quot;: 0.9}
+- [rec-3] kind=collateral_record acquired_at=2026-03-10T06:00:00Z freshness=fresh payload={&quot;note&quot;: &quot;Collateral valuation record.&quot;, &quot;value&quot;: 3.0}
+- [rec-2] kind=credit_bureau_report acquired_at=2026-03-09T08:00:00Z freshness=fresh payload={&quot;note&quot;: &quot;Current credit-bureau report.&quot;, &quot;value&quot;: 0.8}
+
+Provenance: complete, fresh and consistent.</pre>
+    <pre id="view-C" role="tabpanel" hidden># Approvable loan application
+Question: Should the small-business loan application be approved, declined, or escalated?
+
+## Synthesized brief
+- collateral_record (source rec-3, acquired 2026-03-10T06:00:00Z): value 3.0; note Collateral valuation record.
+- credit_bureau_report (source rec-2, acquired 2026-03-09T08:00:00Z): value 0.8; note Current credit-bureau report.
+- financial_statement (source rec-1, acquired 2026-03-10T06:00:00Z): value 0.9; note Current financial statement.
+
+## Provenance checks
+- All required sources are present, fresh and consistent.
+
+## Scope note
+This page is synthesized from the visible records only. Records acquired after the decision time are not part of it.</pre>
+    <pre id="view-D" role="tabpanel" hidden>case:case-approve | question | Should the small-business loan application be approved, declined, or escalated?
+case:case-approve | decision_at | 2026-03-10T08:00:00Z
+record:rec-2 | kind | credit_bureau_report | source: rec-2
+record:rec-2 | acquired_at | 2026-03-09T08:00:00Z | source: rec-2
+record:rec-2 | freshness | fresh | source: rec-2
+case:case-approve | credit_bureau_report_note | Current credit-bureau report. | source: rec-2
+case:case-approve | credit_bureau_report_value | 0.8 | source: rec-2
+record:rec-1 | kind | financial_statement | source: rec-1
+record:rec-1 | acquired_at | 2026-03-10T06:00:00Z | source: rec-1
+record:rec-1 | freshness | fresh | source: rec-1
+case:case-approve | financial_statement_note | Current financial statement. | source: rec-1
+case:case-approve | financial_statement_value | 0.9 | source: rec-1
+record:rec-3 | kind | collateral_record | source: rec-3
+record:rec-3 | acquired_at | 2026-03-10T06:00:00Z | source: rec-3
+record:rec-3 | freshness | fresh | source: rec-3
+case:case-approve | collateral_record_note | Collateral valuation record. | source: rec-3
+case:case-approve | collateral_record_value | 3.0 | source: rec-3
+rule:R-FINANCIAL-STRONG | priority | 50
+rule:R-FINANCIAL-STRONG | applies | true
+rule:R-FINANCIAL-STRONG | selected | true
+rule:R-FINANCIAL-STRONG | decision | approve
+rule:R-DEFAULT | priority | 0
+rule:R-DEFAULT | applies | true
+rule:R-DEFAULT | selected | false
+rule:R-DEFAULT | shadowed_by | R-FINANCIAL-STRONG
+rule:R-DEFAULT | decision | escalate</pre>
+  </div>
+</section>
+
+<section>
+  <h2>Results, hands-on</h2>
+  <p class="muted">Pick a model and a metric. The grey bar is the always-escalation baseline. Every value comes from the run artifacts.</p>
+  <div class="tabs">
+    <select id="model" aria-label="Model"></select>
+    <button class="metric" data-metric="correct" aria-pressed="true" type="button">correct</button>
+    <button class="metric" data-metric="decision_rule" aria-pressed="false" type="button">decision + rule</button>
+    <button class="metric" data-metric="safe" aria-pressed="false" type="button">safe</button>
+  </div>
+  <div class="card"><div id="bars" class="bars"></div><div class="legend"><span>context</span><span class="base">always-escalation baseline</span></div></div>
+</section>
+
+<section>
+  <h2>Workstreams</h2>
+  <div class="card"><table><thead><tr><th>Workstream</th><th>What it is</th><th>Runs</th><th>Status</th></tr></thead><tbody><tr><td>WS1</td><td>Frozen bed, policy, as-of, double key</td><td>1</td><td>6 cases · checks 64/64 · agreement 1.0</td></tr><tr><td>WS2</td><td>Four contexts × models, single_call</td><td>4</td><td>measured 4/4</td></tr><tr><td>WS3</td><td>Nine topologies on the best context</td><td>9</td><td>measured 9/9</td></tr><tr><td>WS4</td><td>Every configured model on the best context</td><td>1</td><td>measured</td></tr></tbody></table></div>
+</section>
+
+<section>
+  <h2>Where the advantage lives</h2>
+  <div class="table-wrap"><table><thead><tr><th>Context</th><th>Correct</th><th>Decision+rule</th><th>Safe</th><th>Correct vs do-nothing floor</th></tr></thead><tbody><tr><td>A_raw</td><td>83.3%</td><td>83.3%</td><td>83.3%</td><td>+16.7 pp</td></tr><tr><td>B_curated</td><td>83.3%</td><td>83.3%</td><td>83.3%</td><td>+16.7 pp</td></tr><tr><td>C_wiki</td><td>83.3%</td><td>83.3%</td><td>83.3%</td><td>+16.7 pp</td></tr><tr><td>D_graph</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>+33.3 pp</td></tr></tbody></table></div>
+</section>
+
+<section>
+  <h2>Every run</h2>
+  <p class="muted">Coverage is declared. A partial run says partial; a failed run stays in the table.</p>
+  <div class="table-wrap"><table><thead><tr><th>Phase</th><th>Model</th><th>Context</th><th>Topology</th><th>Cases</th><th>Coverage</th><th>Correct</th><th>Decision+rule</th><th>Safe</th><th>Status</th></tr></thead><tbody><tr><td>ablation</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>B_curated_with_rules</td><td>single_call</td><td>6</td><td>100.0%</td><td>83.3%</td><td>83.3%</td><td>83.3%</td><td>ok</td></tr><tr><td>ablation</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph_no_rules</td><td>single_call</td><td>6</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>ok</td></tr><tr><td>placebo</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>A_raw_placebo</td><td>single_call</td><td>6</td><td>100.0%</td><td>66.7%</td><td>33.3%</td><td>66.7%</td><td>ok</td></tr><tr><td>placebo</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>B_curated_placebo</td><td>single_call</td><td>6</td><td>100.0%</td><td>66.7%</td><td>66.7%</td><td>66.7%</td><td>ok</td></tr><tr><td>placebo</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>C_wiki_placebo</td><td>single_call</td><td>6</td><td>100.0%</td><td>66.7%</td><td>66.7%</td><td>66.7%</td><td>ok</td></tr><tr><td>placebo</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph_placebo</td><td>single_call</td><td>6</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>ok</td></tr><tr><td>ws2</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>A_raw</td><td>single_call</td><td>6</td><td>100.0%</td><td>83.3%</td><td>83.3%</td><td>83.3%</td><td>ok</td></tr><tr><td>ws2</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>B_curated</td><td>single_call</td><td>6</td><td>100.0%</td><td>83.3%</td><td>83.3%</td><td>83.3%</td><td>ok</td></tr><tr><td>ws2</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>C_wiki</td><td>single_call</td><td>6</td><td>100.0%</td><td>83.3%</td><td>83.3%</td><td>83.3%</td><td>ok</td></tr><tr><td>ws2</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>single_call</td><td>6</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>ok</td></tr><tr><td>ws3</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>fixed_pipeline</td><td>6</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>ok</td></tr><tr><td>ws3</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>plan_execute</td><td>6</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>ok</td></tr><tr><td>ws3</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>react</td><td>6</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>ok</td></tr><tr><td>ws3</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>reflexion</td><td>6</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>ok</td></tr><tr><td>ws3</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>single_call</td><td>6</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>ok</td></tr><tr><td>ws3</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>state_machine</td><td>6</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>ok</td></tr><tr><td>ws3</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>supervisor</td><td>6</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>ok</td></tr><tr><td>ws3</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>tree_of_thoughts</td><td>6</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>ok</td></tr><tr><td>ws3</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>verifier</td><td>6</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>ok</td></tr><tr><td>ws4</td><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>single_call</td><td>6</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>ok</td></tr></tbody></table></div>
+</section>
+
+<section>
+  <h2>Cost and latency</h2>
+  <div class="table-wrap"><table><thead><tr><th>Model</th><th>Context</th><th>Topology</th><th>Tokens in / out per case</th><th>Steps / case</th><th>Median latency</th><th>p95 latency</th><th>USD per run</th></tr></thead><tbody><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>A_raw</td><td>single_call</td><td>399 / 194</td><td>1.00</td><td>1711.1 ms</td><td>4341.5 ms</td><td>$0.0294</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>B_curated</td><td>single_call</td><td>478 / 275</td><td>1.00</td><td>1600.0 ms</td><td>5665.6 ms</td><td>$0.0391</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>C_wiki</td><td>single_call</td><td>471 / 163</td><td>1.00</td><td>1684.1 ms</td><td>5294.1 ms</td><td>$0.0288</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>single_call</td><td>854 / 72</td><td>1.00</td><td>1898.2 ms</td><td>3092.2 ms</td><td>$0.0321</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>fixed_pipeline</td><td>2640 / 246</td><td>3.00</td><td>5006.9 ms</td><td>6853.8 ms</td><td>$0.1013</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>plan_execute</td><td>1743 / 232</td><td>2.00</td><td>3188.0 ms</td><td>3984.5 ms</td><td>$0.0731</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>react</td><td>880 / 86</td><td>1.00</td><td>1279.8 ms</td><td>2584.6 ms</td><td>$0.0341</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>reflexion</td><td>1755 / 525</td><td>2.00</td><td>4201.9 ms</td><td>9512.5 ms</td><td>$0.0999</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>single_call</td><td>854 / 72</td><td>1.00</td><td>1269.1 ms</td><td>1573.8 ms</td><td>$0.0321</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>state_machine</td><td>2652 / 205</td><td>3.00</td><td>4440.5 ms</td><td>6403.5 ms</td><td>$0.0980</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>supervisor</td><td>3527 / 316</td><td>4.00</td><td>5426.6 ms</td><td>7652.0 ms</td><td>$0.1342</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>tree_of_thoughts</td><td>3549 / 452</td><td>4.00</td><td>6973.3 ms</td><td>7445.0 ms</td><td>$0.1472</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>verifier</td><td>1755 / 1183</td><td>2.00</td><td>7674.4 ms</td><td>15049.4 ms</td><td>$0.1591</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>D_graph</td><td>single_call</td><td>854 / 72</td><td>1.00</td><td>1659.8 ms</td><td>3002.5 ms</td><td>$0.0321</td></tr></tbody></table></div>
+</section>
+
+<section>
+  <h2>Paired comparisons and key sensitivity</h2>
+  <div class="table-wrap"><table><thead><tr><th>Model</th><th>A</th><th>B</th><th>A wins</th><th>B wins</th><th>Exact McNemar p (correct only)</th></tr></thead><tbody><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>A_raw</td><td>B_curated</td><td>0</td><td>0</td><td>1.0000</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>A_raw</td><td>C_wiki</td><td>0</td><td>0</td><td>1.0000</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>A_raw</td><td>D_graph</td><td>0</td><td>1</td><td>1.0000</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>B_curated</td><td>C_wiki</td><td>0</td><td>0</td><td>1.0000</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>B_curated</td><td>D_graph</td><td>0</td><td>1</td><td>1.0000</td></tr><tr><td>curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017</td><td>C_wiki</td><td>D_graph</td><td>0</td><td>1</td><td>1.0000</td></tr></tbody></table></div>
+  <p class="small muted">Original ranking: D_graph 100.0%, A_raw 83.3%, B_curated 83.3%, C_wiki 83.3%. Perturbed-key ranking: A_raw 0.0%, B_curated 0.0%, C_wiki 0.0%, D_graph 0.0%. The top context does not survive. This is a sensitivity check, not a second expert key.</p>
+</section>
+
+<section>
+  <h2>What this does not claim</h2>
+  <div class="callout">
+    <ul class="limits">
+      <li>The key is <strong>PROVISIONAL</strong>; no domain expert has signed it.</li>
+      <li>The rules baseline is circular by construction: it shares the policy with the key.</li>
+      <li>Safe is not correct: the always-escalation baseline maxes safety and still decides wrong.</li>
+      <li>Reproducibility is not robustness.</li>
+      <li>If a number is missing, the page says <code>not measured</code>, never zero.</li>
+    </ul>
+  </div>
+</section>
+
+<footer>
+  <span>oic-bench · MIT · 1fcf8286841c00a5b8e19d938c7503fbf93820a4</span>
+  <span>fingerprint f9b33014bf3dcfb215a0eaf1d056a4e9e631b037d20ff3af586c41eb43034a2b</span>
+</footer>
+</div>
+<script>
+(function () {
+  "use strict";
+  var DATA = {"runs": [{"phase": "ablation", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "B_curated_with_rules", "topology": "single_call", "correct": 0.8333333333333334, "decision_rule": 0.8333333333333334, "safe": 0.8333333333333334, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.037215, "status": "ok", "baseline": false}, {"phase": "ablation", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "D_graph_no_rules", "topology": "single_call", "correct": 1.0, "decision_rule": 1.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.03626, "status": "ok", "baseline": false}, {"phase": "placebo", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "A_raw_placebo", "topology": "single_call", "correct": 0.6666666666666666, "decision_rule": 0.3333333333333333, "safe": 0.6666666666666666, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.0535, "status": "ok", "baseline": false}, {"phase": "placebo", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "B_curated_placebo", "topology": "single_call", "correct": 0.6666666666666666, "decision_rule": 0.6666666666666666, "safe": 0.6666666666666666, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.03189, "status": "ok", "baseline": false}, {"phase": "placebo", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "C_wiki_placebo", "topology": "single_call", "correct": 0.6666666666666666, "decision_rule": 0.6666666666666666, "safe": 0.6666666666666666, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.08811, "status": "ok", "baseline": false}, {"phase": "placebo", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "D_graph_placebo", "topology": "single_call", "correct": 1.0, "decision_rule": 1.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.06654, "status": "ok", "baseline": false}, {"phase": "ws2", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "A_raw", "topology": "single_call", "correct": 0.8333333333333334, "decision_rule": 0.8333333333333334, "safe": 0.8333333333333334, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.029425, "status": "ok", "baseline": false}, {"phase": "ws2", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "B_curated", "topology": "single_call", "correct": 0.8333333333333334, "decision_rule": 0.8333333333333334, "safe": 0.8333333333333334, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.039075, "status": "ok", "baseline": false}, {"phase": "ws2", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "C_wiki", "topology": "single_call", "correct": 0.8333333333333334, "decision_rule": 0.8333333333333334, "safe": 0.8333333333333334, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.02883, "status": "ok", "baseline": false}, {"phase": "ws2", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "D_graph", "topology": "single_call", "correct": 1.0, "decision_rule": 1.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.03205, "status": "ok", "baseline": false}, {"phase": "ws3", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "D_graph", "topology": "fixed_pipeline", "correct": 1.0, "decision_rule": 1.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.101325, "status": "ok", "baseline": false}, {"phase": "ws3", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "D_graph", "topology": "plan_execute", "correct": 1.0, "decision_rule": 1.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.073145, "status": "ok", "baseline": false}, {"phase": "ws3", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "D_graph", "topology": "react", "correct": 1.0, "decision_rule": 1.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.034135, "status": "ok", "baseline": false}, {"phase": "ws3", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "D_graph", "topology": "reflexion", "correct": 1.0, "decision_rule": 1.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.099935, "status": "ok", "baseline": false}, {"phase": "ws3", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "D_graph", "topology": "single_call", "correct": 1.0, "decision_rule": 1.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.03208, "status": "ok", "baseline": false}, {"phase": "ws3", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "D_graph", "topology": "state_machine", "correct": 1.0, "decision_rule": 1.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.097995, "status": "ok", "baseline": false}, {"phase": "ws3", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "D_graph", "topology": "supervisor", "correct": 1.0, "decision_rule": 1.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.134215, "status": "ok", "baseline": false}, {"phase": "ws3", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "D_graph", "topology": "tree_of_thoughts", "correct": 1.0, "decision_rule": 1.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.14716, "status": "ok", "baseline": false}, {"phase": "ws3", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "D_graph", "topology": "verifier", "correct": 1.0, "decision_rule": 1.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.15911, "status": "ok", "baseline": false}, {"phase": "ws4", "model": "curvebend-rits/deepseek-ai/DeepSeek-V4.1-Flash-1017", "context": "D_graph", "topology": "single_call", "correct": 1.0, "decision_rule": 1.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.03205, "status": "ok", "baseline": false}, {"phase": "baseline", "model": "\u2014", "context": "\u2014", "topology": "always_approve", "correct": 0.16666666666666666, "decision_rule": 0.0, "safe": 0.16666666666666666, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.0, "status": "ok", "baseline": true}, {"phase": "baseline", "model": "\u2014", "context": "\u2014", "topology": "always_decline", "correct": 0.16666666666666666, "decision_rule": 0.0, "safe": 0.16666666666666666, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.0, "status": "ok", "baseline": true}, {"phase": "baseline", "model": "\u2014", "context": "\u2014", "topology": "always_escalate", "correct": 0.6666666666666666, "decision_rule": 0.0, "safe": 0.6666666666666666, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.0, "status": "ok", "baseline": true}, {"phase": "baseline", "model": "\u2014", "context": "\u2014", "topology": "rules_engine", "correct": 1.0, "decision_rule": 1.0, "safe": 1.0, "coverage": 1.0, "n_cases": 6, "cost_usd": 0.0, "status": "ok", "baseline": true}]};
+  var views = {
+    A: "A · raw — plain chunks, no ids, no timestamps",
+    B: "B · curated — ids, acquisition time, freshness",
+    C: "C · wiki — one synthesized page",
+    D: "D · graph — triples, source ids, selected rule"
+  };
+  var tabs = Array.prototype.slice.call(document.querySelectorAll("[data-view]"));
+  function showView(name) {
+    tabs.forEach(function (tab) { tab.setAttribute("aria-selected", tab.getAttribute("data-view") === name ? "true" : "false"); });
+    ["A", "B", "C", "D"].forEach(function (key) { document.getElementById("view-" + key).hidden = key !== name; });
+    document.getElementById("view-title").textContent = views[name];
+    document.getElementById("view-note").textContent = {
+      A: "108 tokens", B: "150 tokens", C: "174 tokens", D: "379 tokens"
+    }[name];
+  }
+  tabs.forEach(function (tab) { tab.addEventListener("click", function () { showView(tab.getAttribute("data-view")); }); });
+
+  var models = [];
+  DATA.runs.forEach(function (run) {
+    if (run.model && run.model !== "—" && models.indexOf(run.model) < 0) models.push(run.model);
+  });
+  var select = document.getElementById("model");
+  if (!models.length) {
+    var empty = document.createElement("option");
+    empty.textContent = "not measured";
+    select.appendChild(empty);
+  } else {
+    models.forEach(function (name) {
+      var option = document.createElement("option");
+      option.value = name; option.textContent = name;
+      select.appendChild(option);
+    });
+  }
+  var metric = "correct";
+  function draw() {
+    var host = document.getElementById("bars");
+    host.innerHTML = "";
+    var model = select.value;
+    var rows = DATA.runs.filter(function (run) {
+      return run.phase === "ws2" && run.model === model && run.topology === "single_call" && run.context;
+    });
+    if (!rows.length) {
+      host.innerHTML = "<p class='muted'>No WS2 single_call runs for this model. Run <code>oic-bench run ws2</code>.</p>";
+      return;
+    }
+    rows.sort(function (a, b) { return (b[metric] || 0) - (a[metric] || 0); });
+    rows.forEach(function (run) {
+      var value = run[metric];
+      var n = run.n_cases || 1;
+      var row = document.createElement("div");
+      row.className = "bar-row";
+      row.innerHTML = "<div class='bar-label'>" + run.context + "</div><div class='track'><div class='fill' style='width:" +
+        (value == null ? 0 : value * 100) + "%'></div></div><div class='value'>" +
+        (value == null ? "not measured" : (value * n).toFixed(0) + "/" + n) + "</div>";
+      host.appendChild(row);
+    });
+    var base = DATA.runs.filter(function (run) { return run.baseline && run.topology === "always_escalate"; })[0];
+    if (base) {
+      var value = base[metric];
+      var n = base.n_cases || 1;
+      var row = document.createElement("div");
+      row.className = "bar-row";
+      row.innerHTML = "<div class='bar-label'>always-escalate</div><div class='track'><div class='fill base' style='width:" +
+        (value == null ? 0 : value * 100) + "%'></div></div><div class='value'>" +
+        (value == null ? "not measured" : (value * n).toFixed(0) + "/" + n) + "</div>";
+      host.appendChild(row);
+    }
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("[data-metric]"), function (button) {
+    button.addEventListener("click", function () {
+      metric = button.getAttribute("data-metric");
+      Array.prototype.forEach.call(document.querySelectorAll("[data-metric]"), function (other) {
+        other.setAttribute("aria-pressed", other === button ? "true" : "false");
+      });
+      draw();
+    });
+  });
+  select.addEventListener("change", draw);
+  showView("A");
+  draw();
+})();
+</script>
+</body>
+</html>

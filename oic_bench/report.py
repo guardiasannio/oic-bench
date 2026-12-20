@@ -908,6 +908,94 @@ def _combination_html(summary: dict[str, Any]) -> str:
     )
 
 
+def _grid_html(summary: dict[str, Any]) -> str:
+    entries = [
+        entry
+        for entry in summary.get("runs", [])
+        if entry.get("phase") == "full"
+        and entry.get("model")
+        and entry.get("context")
+        and entry.get("topology")
+        and int(entry.get("measured_cases") or 0) > 0
+    ]
+    if not entries:
+        return "<p>not measured</p>"
+    topologies = [name for name in TOPOLOGIES if any(entry.get("topology") == name for entry in entries)]
+    contexts = [name for name in ("A_raw", "B_curated", "C_wiki", "D_graph") if any(entry.get("context") == name for entry in entries)]
+    models = sorted({str(entry.get("model")) for entry in entries})
+    by_cell = {
+        (str(entry.get("context")), str(entry.get("model")), str(entry.get("topology"))): entry
+        for entry in entries
+    }
+    def cell(context: str, model: str, topology: str) -> str:
+        entry = by_cell.get((context, model, topology))
+        if entry is None:
+            return "<td>—</td>"
+        measured = int(entry.get("measured_cases") or 0)
+        correct = int(entry.get("correct_count") or 0)
+        cls = " class=\"ok\"" if measured and correct == measured else ""
+        return f"<td{cls}>{correct}/{measured}</td>"
+    def best_in_row(context: str, model: str) -> str:
+        rows = [
+            entry
+            for entry in entries
+            if entry.get("context") == context and entry.get("model") == model
+        ]
+        if not rows:
+            return "—"
+        best = max(
+            rows,
+            key=lambda entry: (
+                float(entry.get("correct_rate") or 0.0),
+                float(entry.get("decision_rule_rate") or 0.0),
+                -float(entry.get("cost_per_correct_usd") or 0.0),
+            ),
+        )
+        return f"{html.escape(str(best.get('topology')))} ({int(best.get('correct_count') or 0)}/{int(best.get('measured_cases') or 0)})"
+    rows = []
+    for context in contexts:
+        for model in models:
+            if not any(
+                entry.get("context") == context and entry.get("model") == model
+                for entry in entries
+            ):
+                continue
+            cells = "".join(cell(context, model, topology) for topology in topologies)
+            rows.append(
+                f"<tr><td>{html.escape(context)}</td><td>{html.escape(model)}</td>"
+                f"{cells}<td>{best_in_row(context, model)}</td></tr>"
+            )
+    ranked = sorted(
+        entries,
+        key=lambda entry: (
+            -float(entry.get("correct_rate") or 0.0),
+            -float(entry.get("decision_rule_rate") or 0.0),
+            float(entry.get("cost_per_correct_usd") or 0.0),
+            float(entry.get("latency_p95_ms") or 0.0),
+        ),
+    )
+    winner = ranked[0]
+    winner_html = (
+        "<p class=\"lede\"><strong>Measured winner:</strong> "
+        f"{html.escape(str(winner.get('model')))} · {html.escape(str(winner.get('context')))} · "
+        f"{html.escape(str(winner.get('topology')))} — "
+        f"{int(winner.get('correct_count') or 0)}/{int(winner.get('measured_cases') or 0)} correct, "
+        f"{_fmt_money(winner.get('cost_per_correct_usd'))} per correct answer, "
+        f"p95 {float(winner.get('latency_p95_ms') or 0.0):.0f} ms. This is the winner among "
+        "measured combinations, not a claim that the missing cells would lose.</p>"
+    )
+    header = "".join(f"<th>{html.escape(topology)}</th>" for topology in topologies)
+    return (
+        winner_html
+        + "<div class=\"table-wrap\"><table><thead><tr><th>Context</th><th>Model</th>"
+        + header
+        + "<th>Best in row</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+        + "<p class=\"small muted\">Cells are correct/measured. “—” is not measured: the "
+        "design is fractional, so a missing cell is not zero. Green cells are 100% on the "
+        "cases measured.</p>"
+    )
+
+
 def _cost_per_correct_html(summary: dict[str, Any]) -> str:
     entries = [
         entry
@@ -1418,6 +1506,10 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; f
 
 <h2>Safe is not useful</h2>
 {_usefulness_html(summary)}
+
+<h2>Context × model × reasoning/topology</h2>
+<p class="lede">The three-way grid: which combination actually wins, with the best cell in each row and the measured winner overall. Gaps are not measured, not zero.</p>
+{_grid_html(summary)}
 
 <h2>Full model &times; topology table</h2>
 <p class="lede">Coverage is declared per run: a run that could only evaluate part of the bed does not silently look complete. Failed and capped runs stay in the table.</p>

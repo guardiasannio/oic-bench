@@ -125,6 +125,9 @@ tr:last-child td { border-bottom: 0; }
 .callout { border-left: 4px solid var(--warn); background: var(--panel); padding: 10px 12px; border-radius: 0 8px 8px 0; }
 .limits { margin: 0; padding-left: 18px; }
 .limits li { margin: 6px 0; }
+details.more { margin: 30px 0 10px; border-top: 1px solid var(--line); padding-top: 18px; }
+details.more > summary { cursor: pointer; color: var(--accent); font-weight: 700; font-size: 1.05rem; }
+details.more[open] > summary { margin-bottom: 18px; }
 footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--muted); font-size: .84rem; display: flex; flex-wrap: wrap; gap: 14px; justify-content: space-between; }
 code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: .88em; }
 a { color: var(--accent); }
@@ -156,11 +159,8 @@ a { color: var(--accent); }
 </section>
 
 <section>
-  <h2>Executive brief</h2>
-  <div class="card brief">
-    <ol>$findings</ol>
-    <p class="recommend">Recommendation. $recommendation</p>
-  </div>
+  <h2>Best measured combinations</h2>
+  $top_combinations
 </section>
 
 <section>
@@ -171,6 +171,19 @@ a { color: var(--accent); }
     <p><strong>First checkpoint:</strong> the 200-case bed and the model set, before any full matrix.</p>
   </div>
 </section>
+
+<details class="more">
+<summary>Evidence and limits — WS1–WS4, all combinations, cost, method</summary>
+
+<section>
+  <h2>Executive brief</h2>
+  <div class="card brief">
+    <ol>$findings</ol>
+    <p class="recommend">Recommendation. $recommendation</p>
+  </div>
+</section>
+
+
 
 <section>
   <h2>The setup</h2>
@@ -271,6 +284,7 @@ a { color: var(--accent); }
     </ul>
   </div>
 </section>
+</details>
 
 <footer>
   <span>oic-bench · MIT · $commit</span>
@@ -494,7 +508,7 @@ def _best_value_html(summary: dict[str, Any]) -> str:
     )
 
 
-def _combination_table(summary: dict[str, Any]) -> str:
+def _combination_table(summary: dict[str, Any], limit: int = 12) -> str:
     entries = _combo_entries(summary)
     if not entries:
         return "<p>not measured</p>"
@@ -505,7 +519,7 @@ def _combination_table(summary: dict[str, Any]) -> str:
             -float(entry.get("decision_rule_rate") or 0.0),
             float(entry.get("cost_per_correct_usd") or 0.0),
         ),
-    )[:12]
+    )[: max(1, int(limit))]
     rows = []
     for entry in ordered:
         rows.append(
@@ -870,6 +884,7 @@ def write_story(root: Path, summary: dict[str, Any], description: str | None = N
         findings=finding_html,
         recommendation=html.escape(recommendation),
         decision=_decision_summary(summary),
+        top_combinations=_combination_table(summary, 5),
         best_value=_best_value_html(summary),
         combinations=_combination_table(summary),
         model_context=_model_context_table(summary),

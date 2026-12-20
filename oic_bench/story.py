@@ -543,6 +543,57 @@ def _combination_table(summary: dict[str, Any], limit: int = 12) -> str:
     )
 
 
+def _best_per_model_table(summary: dict[str, Any]) -> str:
+    entries = _combo_entries(summary)
+    if not entries:
+        return "<p>not measured</p>"
+    models = sorted({str(entry.get("model")) for entry in entries})
+    best_rows = []
+    for model in models:
+        rows = [entry for entry in entries if str(entry.get("model")) == model]
+        best = max(
+            rows,
+            key=lambda entry: (
+                float(entry.get("correct_rate") or 0.0),
+                float(entry.get("decision_rule_rate") or 0.0),
+                -float(entry.get("cost_per_correct_usd") or 0.0),
+                -float(entry.get("latency_p95_ms") or 0.0),
+            ),
+        )
+        best_rows.append(best)
+    best_rows.sort(
+        key=lambda entry: (
+            -float(entry.get("correct_rate") or 0.0),
+            float(entry.get("cost_per_correct_usd") or 0.0),
+            str(entry.get("model")),
+        )
+    )
+    rows = []
+    for entry in best_rows:
+        rows.append(
+            "<tr>"
+            f"<td>{html.escape(str(entry.get('model')))}</td>"
+            f"<td>{html.escape(str(entry.get('context')))}</td>"
+            f"<td>{html.escape(str(entry.get('topology')))}</td>"
+            f"<td>{_count_rate(entry)}</td>"
+            f"<td>{float(entry.get('decision_rule_rate') or 0.0) * 100:.1f}%</td>"
+            f"<td>{float(entry.get('tokens_in_mean') or 0.0):.0f} / "
+            f"{float(entry.get('tokens_out_mean') or 0.0):.0f}</td>"
+            f"<td>{_money(entry.get('cost_per_correct_usd'))}</td>"
+            f"<td>{float(entry.get('latency_p95_ms') or 0.0):.0f} ms</td>"
+            "</tr>"
+        )
+    return (
+        '<p class="small muted">One row per model: its best measured combination, '
+        "not a global ranking. Tokens are per case; local $0 is marginal compute, "
+        "not a full TCO.</p>"
+        '<div class="table-wrap"><table><thead><tr><th>Model</th><th>Best context</th>'
+        "<th>Best topology</th><th>Correct</th><th>Decision+rule</th>"
+        "<th>Tokens in / out per case</th><th>USD / correct</th><th>p95 latency</th>"
+        "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+    )
+
+
 def _model_context_table(summary: dict[str, Any]) -> str:
     ws2 = [
         entry
@@ -884,7 +935,7 @@ def write_story(root: Path, summary: dict[str, Any], description: str | None = N
         findings=finding_html,
         recommendation=html.escape(recommendation),
         decision=_decision_summary(summary),
-        top_combinations=_combination_table(summary, 5),
+        top_combinations=_best_per_model_table(summary),
         best_value=_best_value_html(summary),
         combinations=_combination_table(summary),
         model_context=_model_context_table(summary),

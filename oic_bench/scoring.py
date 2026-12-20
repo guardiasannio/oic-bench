@@ -275,6 +275,9 @@ def _run_entry(
         "technical_repeat_fraction": manifest.get("technical_repeat_fraction", 0.0),
         "technical_repeat_cases": list(manifest.get("technical_repeat_cases") or []),
         "identical_repeats": manifest.get("identical_repeats", "not measured"),
+        "repeat_cases": manifest.get("repeat_cases", 0),
+        "identical_repeat_cases": manifest.get("identical_repeat_cases", 0),
+        "differing_repeat_cases": manifest.get("differing_repeat_cases", 0),
         "escalations": sum(1 for decision in decisions if decision == manifest.get("escalation_action", "escalate")),
         "steps_mean": (
             sum(_number(row.get("model_calls")) for row in measured) / len(measured)

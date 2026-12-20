@@ -198,6 +198,8 @@ def execute_run(
     rows: list[dict[str, Any]] = []
     raw_rows: list[dict[str, Any]] = []
     all_identical = True
+    repeat_cases = 0
+    identical_repeat_cases = 0
     technical = technical_case_indexes(len(cases), technical_fraction)
     technical_ids = [str(cases[index].get("id")) for index in technical]
     measured_repeats = repeats >= 2 or bool(technical)
@@ -267,8 +269,12 @@ def execute_run(
                 tokens_out = first_tokens.output_tokens
                 latency_ms = first_tokens.latency_ms
                 calls = first_tokens.calls
-                if measured_repeats and len(set(signatures)) > 1:
-                    all_identical = False
+                if measured_repeats:
+                    repeat_cases += 1
+                    if len(set(signatures)) == 1:
+                        identical_repeat_cases += 1
+                    else:
+                        all_identical = False
                 break
             except BudgetExceeded as exc:
                 error = str(exc)
@@ -430,6 +436,9 @@ def execute_run(
         ),
         "retry_timeout_s": float(retry_timeout),
         "identical_repeats": identical,
+        "repeat_cases": repeat_cases,
+        "identical_repeat_cases": identical_repeat_cases,
+        "differing_repeat_cases": repeat_cases - identical_repeat_cases,
         "raw_artifact": "raw.jsonl",
         "notes": manifest_notes,
         "stub_disclaimer": (

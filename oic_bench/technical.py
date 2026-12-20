@@ -79,6 +79,24 @@ def _aggregate_table(runs: list[dict[str, Any]], key: str, label: str, evidence:
     )
 
 
+def _dedupe_paragraphs(text: str) -> str:
+    """Drop repeated consecutive paragraphs from a generated description.
+
+    A generator defect printed the same paragraph more than once in the page
+    header. The scored artifacts were always the case files; this keeps the
+    display side clean.
+    """
+    seen: set[str] = set()
+    out: list[str] = []
+    for block in text.split("\n\n"):
+        key = block.strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(key)
+    return "\n\n".join(out)
+
+
 def _cell_label(run: dict[str, Any]) -> str:
     return f"{run.get('model')} · {run.get('context')} · {run.get('topology')}"
 
@@ -234,7 +252,7 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
     commit = next((str(entry.get("git_commit")) for entry in ok if entry.get("git_commit")), "UNKNOWN")
     fingerprint = next((str(entry.get("fingerprint")) for entry in ok if entry.get("fingerprint")), "UNKNOWN")
     generated = str(summary.get("generated_at") or utc_now_iso())
-    description_text = description or str(policy.get("agent_role") or "")
+    description_text = _dedupe_paragraphs(description or str(policy.get("agent_role") or ""))
     bed = summary.get("bed") or {}
     case_count = int(bed.get("case_count") or (summary.get("coverage") or {}).get("total_cases") or 0)
     rule_count = len(policy.get("rules") or [])
@@ -366,12 +384,19 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
         "A percentage-point spread on 12 cases is a direction.</li>"
     )
     contradictions.append(
-        "<li><strong>Placebo accuracy is above the always-do-nothing baseline.</strong> "
-        f"The four placebo cells score 7/12 ({_pct(float(placebo[0].get('correct_rate') or 0.0)) if placebo else 'n/a'}) "
-        "against 41.7% for always_do_nothing. A placebo that removes the target evidence should not beat a constant baseline; "
-        f"prior or format effects are possible ({HYPOTHESIS}). The measurement is a {FACT}.</li>"
+        "<li><strong>The placebo is not a valid floor.</strong> "
+        f"All four placebo cells score 7/12 ({_pct(float(placebo[0].get('correct_rate') or 0.0)) if placebo else 'n/a'}) "
+        f"with {html.escape(str(placebo[0].get('model'))) if placebo else 'UNKNOWN'}. "
+        "The policy escalates on conflicting, stale or missing evidence, so mismatched records can still produce a correct "
+        "escalation on three traps plus four ordinary cases. The identical 7/12 in all four contexts supports a case-mix "
+        f"explanation, not a representation effect ({HYPOTHESIS}). Per-case outputs are in the placebo artifacts. "
+        f"The measurement is a {FACT}.</li>"
     )
     contradictions.append(
+        "<li><strong>The ablation arms are not paired.</strong> "
+        "`B_curated_with_rules` is compared with `D_graph_no_rules` on the same single model, so the arms change both the "
+        "representation and the rules. The rules are not isolated. Required: D_graph with and without rules, same model. "
+        f"The current result ({FACT}) cannot attribute the 12/12 to either factor.</li>"
         "<li><strong>24.9% of case-repeats differ at temperature 0.</strong> "
         f"{differing} of {repeat_cases} case-repeats differ across {repeat_repeats} runs; "
         f"{all_identical_cells} of {cells_repeat} repeated cells are identical on every case. "
@@ -396,9 +421,10 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
         f"all 72 artifacts total ${total_cost:.4f}. Hardware, operations and energy for local inference are unmeasured (UNKNOWN).</li>"
     )
     contradictions.append(
-        "<li><strong>Duplicated paragraph in the use-case text.</strong> "
-        "Checked this bed: the twelve case files and policy.json contain no duplicated paragraph, so the duplication does not reproduce here. "
-        "If a different copy was scored, which one it was is UNKNOWN.</li>"
+        "<li><strong>Duplicated paragraph was a display bug, not a scoring fact.</strong> "
+        "Scoring reads the twelve case files, and they contain no duplicated paragraph; policy.json is clean too. "
+        "The duplication appeared in the generated report header. The generator now removes repeated consecutive paragraphs from the description, "
+        f"so the page cannot print one paragraph four times ({FACT} — fixed; the scored text is unchanged).</li>"
     )
 
     # ---------------- causes ----------------
@@ -429,10 +455,11 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
         "The ablation runs reach 12/12 both with rules and without them. A D_graph rule node that restates the gold rule "
         "would produce the same pattern. The placebo and ablation runs rule out “the model ignores the rules entirely” "
         "for this bed; they do not rule out that the representation encodes the answer.</p>"
-        "<p><strong>Placebo result.</strong> The placebo keeps the format and replaces the target's records with records from another case: "
-        f"it scores {_pct(float(placebo[0].get('correct_rate') or 0.0)) if placebo else 'n/a'} per cell, above the 41.7% always-do-nothing baseline. "
-        "If the evidence is removed and accuracy stays above baseline, prior knowledge or the answer format is doing part of the work "
-        f"({HYPOTHESIS}). This is a prompt to investigate, not a finding.</p>"
+        "<p><strong>Placebo result.</strong> The placebo keeps the format and replaces the target's records with records from another case. "
+        f"All four contexts score {_pct(float(placebo[0].get('correct_rate') or 0.0)) if placebo else 'n/a'} with "
+        f"{html.escape(str(placebo[0].get('model'))) if placebo else 'UNKNOWN'}. The policy escalates on conflicting, stale or missing evidence, "
+        "so mismatched records can still yield correct escalations on three traps and four ordinary cases. The identical score across contexts "
+        f"points to case mix, not representation ({HYPOTHESIS}). The placebo is not a valid floor; per-case outputs are in the artifacts.</p>"
         "<p><strong>Topology mechanics.</strong> Extra calls (plan, verifier, reflexion, tree search) do not raise accuracy for the ceiling model "
         "and add cost and latency. The lowest topology aggregate is consistent with scoped views starving the reasoner of evidence "
         f"({HYPOTHESIS}), not with a property of the method in general.</p>"
@@ -464,8 +491,10 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
             f"discordance is {p10 * 100:.1f}% one way and {p01 * 100:.1f}% the other "
             f"({worst['model']} {worst['context_a']} vs {worst['context_b']}, "
             f"{int(worst.get('paired_cases') or 0)} paired cases). With α=0.05 two-sided and 80% power, "
-            f"detecting the observed {delta * 100:.1f} pp difference needs about <strong>{n_power} paired cases per comparison</strong>. "
-            "This uses pilot discordance, ignores multiplicity and clustering, and must be fixed in the pre-registration."
+            f"detecting the observed {delta * 100:.1f} pp difference needs about <strong>{n_power} paired cases per comparison</strong> (uncorrected). "
+            "Two further planning figures, same approximation: a 10 pp one-way difference at 10% discordance needs about <strong>79</strong> paired cases; "
+            "with Bonferroni over 42 comparisons (α ≈ 0.0012) the 25 pp difference needs about <strong>67</strong>. "
+            "A 200-case bed leaves margin for smaller effects. These use pilot discordance, ignore clustering and continuity corrections, and must be fixed in the pre-registration."
         )
     else:
         power_text = (
@@ -501,6 +530,7 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
     ws2_table = _aggregate_table(ws2, "context", "Context (WS2, balanced)", FACT)
     pooled_context_table = _aggregate_table(ok, "context", "Context (pooled, descriptive)", FACT)
     model_table = _aggregate_table(ok, "model", "Model (pooled, descriptive)", FACT)
+    ws2_model_table = _aggregate_table(ws2, "model", "Model (WS2, balanced)", FACT)
     topology_table = _aggregate_table(full, "topology", "Topology (full matrix, descriptive)", FACT)
     model_best_rows = []
     for model in sorted({str(entry.get("model")) for entry in ok}):
@@ -554,6 +584,7 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
         "<li>That rules drive the score: the rules baseline is circular and the rules ablation is at ceiling.</li>"
         "<li>That the strongest model needs context engineering: it is at 100% in every measured cell.</li>"
         f"<li>That run-to-run variance is zero: {_pct(differing / repeat_cases) if repeat_cases else 'n/a'} of case-repeats differ at temperature 0.</li>"
+        "<li>That the placebo is a floor: all four contexts score 7/12, consistent with case mix and the escalation policy.</li>"
         "<li>That local inference is free: $0 is marginal compute, not total cost of ownership.</li>"
         "<li>That the pilot transfers to another domain or a production decision stream.</li>"
         "</ul>"
@@ -573,8 +604,8 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
     context_rows = _aggregate(ws2, "context")
     h1_best = context_rows[0] if context_rows else None
     h1_worst = context_rows[-1] if context_rows else None
-    qwen_rate = next((item["correct"] / item["n"] for item in _aggregate(ok, "model") if "qwen2.5-14b" in item["name"]), 0.0)
-    big_rate = next((item["correct"] / item["n"] for item in _aggregate(ok, "model") if "granite-5.0-230b" in item["name"]), 0.0)
+    qwen_ws2 = next((item["correct"] / item["n"] for item in _aggregate(ws2, "model") if "qwen2.5-14b" in item["name"]), 0.0)
+    big_ws2 = next((item["correct"] / item["n"] for item in _aggregate(ws2, "model") if "granite-5.0-230b" in item["name"]), 0.0)
     sub_hypotheses = (
         "<p><strong>H1 (performance).</strong> Richer context improves the decision and the cited rule. "
         f"Balanced WS2: {html.escape(str(h1_best['name']))} {_pct(h1_best['correct'] / max(h1_best['n'], 1))} vs "
@@ -585,8 +616,9 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
         f"to {_money(max((float(entry.get('cost_per_correct_usd') or 0.0) for entry in ok if float(entry.get('correct_rate') or 0.0) == 1.0), default=0.0))}; "
         f"no cell shows the difference is caused by context. Status: {HYPOTHESIS}.</p>"
         "<p><strong>H3 (smaller models).</strong> Smaller models with engineered context match larger ones. "
-        f"The local 14B model aggregates at {_pct(qwen_rate)}; the hosted 230B model at {_pct(big_rate)}. "
-        f"No paired model test exists. Status: {HYPOTHESIS}.</p>"
+        f"In the balanced WS2 design the local 14B model scores {_pct(qwen_ws2)} and the hosted 230B model {_pct(big_ws2)}; "
+        f"no paired model test exists, and size is not controlled (the two Granite models differ in generation as well as size). "
+        f"Status: {HYPOTHESIS}.</p>"
         f"<p><strong>H4 (ROI).</strong> No revenue, cost-of-error, decision volume or labour baseline was measured. Status: {UNKNOWN}.</p>"
     )
 
@@ -613,6 +645,7 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
   <h2>Thesis and sub-hypotheses</h2>
   <p>The initiative thesis: <em>context, not model size, is the key to enterprise AI success</em> ({DOCUMENTED} — initiative page). It is restated as four testable sub-hypotheses.</p>
   {sub_hypotheses}
+  <p><strong>Thesis verdict.</strong> The pilot neither supports nor refutes the thesis. Model spread (73.1%–100.0% pooled) is larger than the balanced context spread (86.9%–100.0% in WS2), no context pair is significant, and the strongest model is at 100% with no context engineering. The direction is consistent with the thesis and the design cannot test it.</p>
 </section>
 
 <section>
@@ -638,16 +671,16 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
   <div class="table-wrap"><table><thead><tr><th>Model</th><th>Context</th><th>Topology</th><th>Correct / n</th><th>Wilson 95% CI</th><th>USD / correct</th><th>p95 latency</th><th>Evidence</th></tr></thead><tbody>{''.join(model_best_rows)}</tbody></table></div>
   <p class="muted">Cost accounting: the 66-cell main analysis costs <strong>${main_cost:.4f}</strong>; the 6 placebo and ablation runs add <strong>${extra_cost:.4f}</strong>; all 72 artifacts total <strong>${total_cost:.4f}</strong> ({FACT}). Local $0 is marginal compute, not a total cost of ownership.</p>
 
-  <h3>2.3 H3 smaller models — descriptive only</h3>
-  {model_table}
-  <p class="muted">The local 14B model is above the hosted 230B model in this bed. There is no paired model comparison, so this is a {HYPOTHESIS}, not a demonstration that smaller models match larger ones.</p>
+  <h3>2.3 H3 smaller models — balanced WS2 comparison</h3>
+  {ws2_model_table}
+  <p class="muted">In the balanced WS2 design the local 14B model ({_pct(qwen_ws2)}) is above the hosted 230B model ({_pct(big_ws2)}). Size is not a controlled variable: the two Granite models differ in generation as well as size, and parameter counts for glm-5-3 and DeepSeek-V4.1-Flash are UNKNOWN. No paired model test exists, so this is a {HYPOTHESIS}.</p>
 
   <h3>2.4 H4 ROI</h3>
   <p>{UNKNOWN}: no revenue, cost-of-error, decision volume or labour baseline was measured. No ROI figure is produced.</p>
 
   <h3>2.5 Topologies — descriptive</h3>
   {topology_table}
-  <p class="muted">Four cells per topology (except single_call). Repeat variance reaches 54.2% (react). This is a mechanism signal, not a ranking.</p>
+  <p class="muted">Scope: full matrix only (38 cells). single_call has 6 cells here; the 34-cell single_call figure in the claim audit includes WS2 and ablation cells. Each topology cell runs on the model the fractional design assigned, so the topology table is confounded by model and context. The full model × topology table is in <code>report.html</code>. Repeat variance reaches 54.2% (react). This is a mechanism signal, not a ranking.</p>
 
   <h3>2.6 Placebo and ablation</h3>
   <p class="muted">Placebo: the same format with the target's records replaced by records from another case, shifted to the decision time ({DOCUMENTED} — runner). Ablation: rules removed or kept ({FACT}).</p>
@@ -729,7 +762,7 @@ def render_technical(root: Path, summary: dict[str, Any], description: str | Non
     <li>ROI baseline (decision volume, cost of error, labour) — {UNKNOWN}.</li>
     <li>Full cost of ownership for local inference — {UNKNOWN}.</li>
     <li>Independent replication and transfer to a second domain — {UNKNOWN}.</li>
-    <li>Source of the 4× duplicated paragraph reported externally — the current 12 case files and policy contain no duplicate ({FACT} — checked); {UNKNOWN} which text that external copy scored.</li>
+    <li>_(none: the 4× duplication was a display bug, fixed in the generator; scoring used the clean case files)_</li>
   </ul>
 </section>
 

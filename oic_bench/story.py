@@ -870,6 +870,13 @@ def _workstream_html(summary: dict[str, Any]) -> str:
 
 
 def write_story(root: Path, summary: dict[str, Any], description: str | None = None) -> Path:
+    """Write the technical evidence document (see technical.py)."""
+    from .technical import write_technical
+
+    return write_technical(root, summary, description)
+
+
+def _write_executive_story(root: Path, summary: dict[str, Any], description: str | None = None) -> Path:
     root = root.resolve()
     data_dir = root / "data"
     cases = load_cases(data_dir)
